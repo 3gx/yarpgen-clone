@@ -52,6 +52,7 @@ class Generator {
         Program program;
         program.config = config_;
         create_globals();
+        program.objects = objects_;
         program.initial_globals = environment_.symbols();
         auto globals = program.initial_globals;
         for (unsigned index = 0; index < config_.functions; ++index) {
@@ -343,11 +344,108 @@ class Generator {
         return statements;
     }
 
+    void add_scalar(unsigned index, SymbolCategory category) {
+        GlobalObject object{GlobalKind::Scalar, "g" + std::to_string(index), category, random_type()};
+        environment_.add({object.name, object.type, random_value(object.type), category, 0, true});
+        objects_.push_back(std::move(object));
+        ++stats_["globals.scalar"];
+    }
+
+    void add_array(unsigned index, SymbolCategory category) {
+        GlobalObject object{GlobalKind::Array, "g" + std::to_string(index), category, random_type()};
+        object.length = random_index(7) + 2;
+        if (config_.language == Language::Cpp) {
+            object.array_representation = static_cast<ArrayRepresentation>(random_index(4));
+            object.use_at = (object.array_representation == ArrayRepresentation::StdArray ||
+                             object.array_representation == ArrayRepresentation::StdVector) &&
+                            chance(50);
+        }
+        for (unsigned element = 0; element < object.length; ++element) {
+            Symbol symbol{array_access(object, element), object.type, random_value(object.type),
+                          category, 0, true};
+            symbol.addressable = !(object.array_representation == ArrayRepresentation::StdVector &&
+                                   object.type == Type::Bool);
+            environment_.add(std::move(symbol));
+        }
+        objects_.push_back(std::move(object));
+        ++stats_["globals.array"];
+    }
+
+    void add_struct(unsigned index, SymbolCategory category) {
+        GlobalObject object{GlobalKind::Struct, "g" + std::to_string(index), category, Type::SInt};
+        object.struct_name = "S" + std::to_string(index);
+        const unsigned fields = random_index(4) + 1;
+        for (unsigned field = 0; field < fields; ++field) {
+            Type type = random_type();
+            unsigned bitfield_width = 0;
+            if (category == SymbolCategory::Input && chance(30)) {
+                if (config_.language == Language::C) {
+                    type = chance(50) ? Type::SInt : Type::UInt;
+                } else if (type == Type::Bool) {
+                    type = Type::SInt;
+                }
+                const unsigned maximum_width = std::min(10U, bit_width(type) - 1U);
+                bitfield_width = random_index(maximum_width - 3U) + 4U;
+            }
+            object.field_names.push_back("f" + std::to_string(field));
+            object.field_types.push_back(type);
+            object.bitfield_widths.push_back(bitfield_width);
+            Value value = random_value(type);
+            if (bitfield_width != 0) {
+                value = make_value(type, is_signed(type)
+                                               ? static_cast<int>(random_index(15)) - 7
+                                               : static_cast<int>(random_index(15)));
+            }
+            Symbol symbol{field_access(object, field), type, value, category, 0, true};
+            symbol.addressable = bitfield_width == 0;
+            environment_.add(std::move(symbol));
+        }
+        objects_.push_back(std::move(object));
+        ++stats_["globals.struct"];
+    }
+
+    void add_pointer(unsigned index) {
+        std::vector<const Symbol *> targets;
+        for (const auto &symbol : environment_.symbols()) {
+            if (symbol.global && symbol.category == SymbolCategory::Input && symbol.addressable) {
+                targets.push_back(&symbol);
+            }
+        }
+        if (targets.empty()) {
+            add_scalar(index, SymbolCategory::Input);
+            return;
+        }
+        const Symbol *target = targets.at(random_index(static_cast<unsigned>(targets.size())));
+        GlobalObject object{GlobalKind::Pointer, "g" + std::to_string(index),
+                            SymbolCategory::Input, target->type};
+        object.pointer_target = target->name;
+        environment_.add({"(*" + object.name + ")", object.type, target->value,
+                          SymbolCategory::Input, 0, true});
+        objects_.push_back(std::move(object));
+        ++stats_["globals.pointer"];
+    }
+
     void create_globals() {
         for (unsigned index = 0; index < config_.globals; ++index) {
-            const Type type = random_type();
             const auto category = static_cast<SymbolCategory>(index % 3);
-            environment_.add({"g" + std::to_string(index), type, random_value(type), category, 0, true});
+            if (index < 3) {
+                add_scalar(index, category);
+                continue;
+            }
+            switch ((index - 3) % 4) {
+            case 0:
+                add_scalar(index, category);
+                break;
+            case 1:
+                add_array(index, category);
+                break;
+            case 2:
+                add_struct(index, category);
+                break;
+            default:
+                add_pointer(index);
+                break;
+            }
         }
     }
 
@@ -421,6 +519,7 @@ class Generator {
     GeneratorConfig config_;
     std::mt19937_64 random_;
     Environment environment_;
+    std::vector<GlobalObject> objects_;
     std::array<std::uint64_t, 11> type_weights_{};
     std::vector<WideInt> constants_;
     std::vector<std::unique_ptr<Expression>> common_subexpressions_;
@@ -430,6 +529,15 @@ class Generator {
 };
 
 } // namespace
+
+std::string array_access(const GlobalObject &object, unsigned index) {
+    return object.name + (object.use_at ? ".at(" : "[") + std::to_string(index) +
+           (object.use_at ? ")" : "]");
+}
+
+std::string field_access(const GlobalObject &object, unsigned index) {
+    return object.name + "." + object.field_names.at(index);
+}
 
 Program generate_program(const GeneratorConfig &config) {
     if (config.functions == 0 || config.statements == 0 || config.globals < 3) {

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace yarpgen {
@@ -39,13 +40,39 @@ struct Function {
     std::vector<Statement> statements;
 };
 
+enum class GlobalKind { Scalar, Array, Struct, Pointer };
+enum class ArrayRepresentation { CArray, StdArray, StdVector, StdValArray };
+
+struct GlobalObject {
+    GlobalObject(GlobalKind object_kind, std::string object_name, SymbolCategory object_category,
+                 Type object_type)
+        : kind(object_kind), name(std::move(object_name)), category(object_category), type(object_type) {}
+
+    GlobalKind kind;
+    std::string name;
+    SymbolCategory category;
+    Type type;
+    unsigned length = 0;
+    ArrayRepresentation array_representation = ArrayRepresentation::CArray;
+    bool use_at = false;
+    std::string struct_name;
+    std::vector<std::string> field_names;
+    std::vector<Type> field_types;
+    std::vector<unsigned> bitfield_widths;
+    std::string pointer_target;
+};
+
 struct Program {
     GeneratorConfig config;
+    std::vector<GlobalObject> objects;
     std::vector<Symbol> initial_globals;
     std::vector<Symbol> final_globals;
     std::vector<Function> functions;
     std::map<std::string, std::uint64_t> stats;
 };
+
+std::string array_access(const GlobalObject &object, unsigned index);
+std::string field_access(const GlobalObject &object, unsigned index);
 
 Program generate_program(const GeneratorConfig &config);
 const char *language_name(Language language);

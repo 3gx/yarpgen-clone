@@ -42,8 +42,10 @@ void test_seed_corpus() {
             config.functions = 2;
             config.statements = 12;
             const auto program = generate_program(config);
-            check(program.initial_globals.size() == config.globals, "initial global count");
-            check(program.final_globals.size() == config.globals, "final global count");
+            check(program.objects.size() == config.globals, "global object count");
+            check(program.initial_globals.size() >= config.globals, "initial flattened global count");
+            check(program.final_globals.size() == program.initial_globals.size(),
+                  "final flattened global count");
             check(program.stats.at("expressions.total") > 0, "generated expressions are counted");
             check(program.stats.at("policies.enabled") == (policies ? 1U : 0U),
                   "policy mode is recorded");

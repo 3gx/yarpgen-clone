@@ -1,6 +1,7 @@
 #include "emit.h"
 
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 
@@ -124,6 +125,97 @@ void write_file(const std::filesystem::path &path, const std::string &contents) 
     }
 }
 
+std::string cpp_array_type(const GlobalObject &object, Language language) {
+    const std::string element_type = c_type(object.type, language);
+    switch (object.array_representation) {
+    case ArrayRepresentation::StdArray:
+        return "std::array<" + element_type + ", " + std::to_string(object.length) + ">";
+    case ArrayRepresentation::StdVector:
+        return "std::vector<" + element_type + ">";
+    case ArrayRepresentation::StdValArray:
+        return "std::valarray<" + element_type + ">";
+    case ArrayRepresentation::CArray:
+        break;
+    }
+    throw std::logic_error("not a standard C++ array representation");
+}
+
+void emit_extern_object(std::ostringstream &out, const GlobalObject &object, Language language) {
+    out << "extern ";
+    switch (object.kind) {
+    case GlobalKind::Scalar:
+        out << c_type(object.type, language) << ' ' << object.name;
+        break;
+    case GlobalKind::Array:
+        if (object.array_representation == ArrayRepresentation::CArray) {
+            out << c_type(object.type, language) << ' ' << object.name << '[' << object.length << ']';
+        } else {
+            out << cpp_array_type(object, language) << ' ' << object.name;
+        }
+        break;
+    case GlobalKind::Struct:
+        out << object.struct_name << ' ' << object.name;
+        break;
+    case GlobalKind::Pointer:
+        out << c_type(object.type, language) << " *" << object.name;
+        break;
+    }
+    out << ";\n";
+}
+
+void emit_object_definition(std::ostringstream &out, const Program &program,
+                            const GlobalObject &object, std::size_t &value_index) {
+    const Language language = program.config.language;
+    const auto next_value = [&]() {
+        const Symbol &symbol = program.initial_globals.at(value_index++);
+        return literal(symbol.type, symbol.value.data, language);
+    };
+    switch (object.kind) {
+    case GlobalKind::Scalar:
+        out << c_type(object.type, language) << ' ' << object.name << " = " << next_value() << ";\n";
+        break;
+    case GlobalKind::Array: {
+        if (object.array_representation == ArrayRepresentation::CArray) {
+            out << c_type(object.type, language) << ' ' << object.name << '[' << object.length << ']';
+        } else {
+            out << cpp_array_type(object, language) << ' ' << object.name;
+        }
+        out << " = ";
+        if (object.array_representation == ArrayRepresentation::StdArray) {
+            out << '{';
+        }
+        out << '{';
+        for (unsigned element = 0; element < object.length; ++element) {
+            if (element != 0) {
+                out << ", ";
+            }
+            out << next_value();
+        }
+        out << '}';
+        if (object.array_representation == ArrayRepresentation::StdArray) {
+            out << '}';
+        }
+        out << ";\n";
+        break;
+    }
+    case GlobalKind::Struct:
+        out << object.struct_name << ' ' << object.name << " = {";
+        for (unsigned field = 0; field < object.field_types.size(); ++field) {
+            if (field != 0) {
+                out << ", ";
+            }
+            out << next_value();
+        }
+        out << "};\n";
+        break;
+    case GlobalKind::Pointer:
+        ++value_index; // The flattened input value tracks the pointee.
+        out << c_type(object.type, language) << " *" << object.name << " = &("
+            << object.pointer_target << ");\n";
+        break;
+    }
+}
+
 } // namespace
 
 std::uint64_t program_checksum(const Program &program) {
@@ -176,9 +268,12 @@ std::string emit_function_source(const Program &program) {
 std::string emit_driver_source(const Program &program) {
     std::ostringstream out;
     out << "#include <stdint.h>\n#include <stdio.h>\n#include \"test.h\"\n\n";
-    for (const auto &symbol : program.initial_globals) {
-        out << c_type(symbol.type, program.config.language) << ' ' << symbol.name << " = "
-            << literal(symbol.type, symbol.value.data, program.config.language) << ";\n";
+    std::size_t value_index = 0;
+    for (const auto &object : program.objects) {
+        emit_object_definition(out, program, object, value_index);
+    }
+    if (value_index != program.initial_globals.size()) {
+        throw std::logic_error("global metadata/value layout mismatch");
     }
     out << "\nstatic uint64_t hash_mix(uint64_t hash, uint64_t value) {\n"
            "    return hash ^ (value + UINT64_C(1099511628211) + (hash << 6) + (hash >> 2));\n"
@@ -202,9 +297,43 @@ std::string emit_driver_source(const Program &program) {
 std::string emit_header(const Program &program) {
     std::ostringstream out;
     out << "#ifndef YARPGEN_TEST_H\n#define YARPGEN_TEST_H\n\n";
-    for (const auto &symbol : program.initial_globals) {
-        out << "extern " << c_type(symbol.type, program.config.language) << ' ' << symbol.name
-            << ";\n";
+    if (program.config.language == Language::Cpp) {
+        for (const auto &object : program.objects) {
+            if (object.kind == GlobalKind::Array) {
+                switch (object.array_representation) {
+                case ArrayRepresentation::StdArray:
+                    out << "#include <array>\n";
+                    break;
+                case ArrayRepresentation::StdVector:
+                    out << "#include <vector>\n";
+                    break;
+                case ArrayRepresentation::StdValArray:
+                    out << "#include <valarray>\n";
+                    break;
+                case ArrayRepresentation::CArray:
+                    break;
+                }
+            }
+        }
+        out << '\n';
+    }
+    for (const auto &object : program.objects) {
+        if (object.kind != GlobalKind::Struct) {
+            continue;
+        }
+        out << "typedef struct " << object.struct_name << " {\n";
+        for (unsigned field = 0; field < object.field_types.size(); ++field) {
+            out << "    " << c_type(object.field_types.at(field), program.config.language) << ' '
+                << object.field_names.at(field);
+            if (object.bitfield_widths.at(field) != 0) {
+                out << " : " << object.bitfield_widths.at(field);
+            }
+            out << ";\n";
+        }
+        out << "} " << object.struct_name << ";\n\n";
+    }
+    for (const auto &object : program.objects) {
+        emit_extern_object(out, object, program.config.language);
     }
     out << '\n';
     for (const auto &function : program.functions) {

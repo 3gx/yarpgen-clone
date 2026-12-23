@@ -18,6 +18,7 @@ struct Symbol {
     SymbolCategory category;
     unsigned scope_depth;
     bool global;
+    bool addressable = true;
 };
 
 class Environment {
