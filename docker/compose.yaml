@@ -1,0 +1,17 @@
+services:
+  yarpgen:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: yarpgen-reimpl:ubuntu-24.04-arm64
+    platform: linux/arm64
+    cpus: 8
+    init: true
+    network_mode: none
+    working_dir: /work
+    volumes:
+      - ..:/work
+    environment:
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      MAKEFLAGS: "-j4"
+    command: bash

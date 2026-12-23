@@ -1,0 +1,8 @@
+.git
+build
+build-*
+artifacts
+results
+generated
+__pycache__
+*.pyc
