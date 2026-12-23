@@ -1,0 +1,15 @@
+{
+  "comment": "Seeded faults: two deliberately broken compilers (harness/faulty_cc.py) next to the real reference and sanitizer builds. Used to prove that the harness finds failures and that reduction shrinks them while keeping them UB-free. Paths assume the repository is mounted at /work (docker/run.sh).",
+  "compile_timeout": 120,
+  "run_timeout": 10,
+  "reference": ["gcc_O0", "clang_O0"],
+  "sanitizer": ["gcc_san", "clang_san"],
+  "configs": {
+    "gcc_O0": ["gcc-17", "-O0"],
+    "clang_O0": ["clang-24", "-O0"],
+    "gcc_san": ["gcc-17", "-O0", "-fsanitize=undefined,address", "-fno-sanitize-recover=all"],
+    "clang_san": ["clang-24", "-O0", "-fsanitize=undefined,address", "-fno-sanitize-recover=all"],
+    "seeded_wrong": ["python3", "/work/harness/faulty_cc.py", "--fault", "wrong", "gcc-17", "-O2"],
+    "seeded_ice": ["python3", "/work/harness/faulty_cc.py", "--fault", "ice", "clang-24", "-O2"]
+  }
+}
