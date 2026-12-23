@@ -21,7 +21,8 @@ def run(command, *, cwd=None, timeout=60):
     )
 
 
-def compile_test(source_dir, build_dir, compiler, language, optimization, sanitizers=False):
+def compile_test(source_dir, build_dir, compiler, language, optimization, sanitizers=False,
+                 valgrind=False):
     build_dir.mkdir(parents=True, exist_ok=True)
     extension = "cpp" if language == "cpp" else "c"
     standard = "c++17" if language == "cpp" else "c11"
@@ -40,7 +41,13 @@ def compile_test(source_dir, build_dir, compiler, language, optimization, saniti
     result = run([compiler, *flags, driver_object, function_object, "-o", executable])
     if result.returncode != 0:
         return None, f"link failed: {compiler} {flags}\n{result.stderr}"
-    result = run([executable], timeout=15)
+    command = [executable]
+    if valgrind:
+        command = [
+            "valgrind", "--error-exitcode=99", "--leak-check=full",
+            "--errors-for-leak-kinds=definite", "--track-origins=yes", executable,
+        ]
+    result = run(command, timeout=60 if valgrind else 15)
     if result.returncode != 0:
         return None, (
             f"execution failed: {compiler} {flags}, status {result.returncode}\n"
@@ -54,6 +61,7 @@ def main():
     parser.add_argument("--generator", required=True, type=Path)
     parser.add_argument("--work-dir", required=True, type=Path)
     parser.add_argument("--seeds", type=int, default=2)
+    parser.add_argument("--valgrind", action="store_true", help="also run each program under Valgrind")
     args = parser.parse_args()
     generator = args.generator.resolve()
     root = args.work_dir.resolve()
@@ -94,12 +102,15 @@ def main():
             configurations = []
             for compiler in ("gcc", "clang"):
                 for optimization in ("-O0", "-O2", "-O3"):
-                    configurations.append((compiler, optimization, False))
-            configurations.append(("clang", "-O1", True))
-            for compiler, optimization, sanitizers in configurations:
+                    configurations.append((compiler, optimization, False, False))
+            configurations.append(("clang", "-O1", True, False))
+            if args.valgrind:
+                configurations.append(("clang", "-O0", False, True))
+            for compiler, optimization, sanitizers, valgrind in configurations:
                 actual_compiler = ({"gcc": "g++", "clang": "clang++"}[compiler]
                                    if language == "cpp" else compiler)
-                name = f"{compiler}-{optimization[1:]}" + ("-sanitize" if sanitizers else "")
+                name = (f"{compiler}-{optimization[1:]}" + ("-sanitize" if sanitizers else "") +
+                        ("-valgrind" if valgrind else ""))
                 checksum, error = compile_test(
                     source_dir,
                     root / f"build-{seed}-{language}-{name}",
@@ -107,6 +118,7 @@ def main():
                     language,
                     optimization,
                     sanitizers,
+                    valgrind,
                 )
                 checks += 1
                 if error:

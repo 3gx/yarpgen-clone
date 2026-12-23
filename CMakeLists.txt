@@ -49,6 +49,7 @@ if(BUILD_TESTING)
             --generator $<TARGET_FILE:yarpgen>
             --work-dir ${CMAKE_CURRENT_BINARY_DIR}/generated-integration
             --seeds 2
+            --valgrind
     )
     set_tests_properties(generated_differential PROPERTIES TIMEOUT 240 RESOURCE_LOCK heavy_integration)
 
