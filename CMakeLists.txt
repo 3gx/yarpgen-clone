@@ -2,15 +2,26 @@ cmake_minimum_required(VERSION 3.22)
 project(yarpgen_reimpl VERSION 0.1.0 LANGUAGES CXX)
 
 include(CTest)
+option(YARPGEN_ENABLE_SANITIZERS "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 add_library(yarpgen_build_options INTERFACE)
 target_compile_features(yarpgen_build_options INTERFACE cxx_std_17)
 target_compile_options(yarpgen_build_options INTERFACE
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic;-Wconversion;-Wsign-conversion>
 )
+if(YARPGEN_ENABLE_SANITIZERS)
+    target_compile_options(yarpgen_build_options INTERFACE
+        -fsanitize=address,undefined -fno-omit-frame-pointer
+    )
+    target_link_options(yarpgen_build_options INTERFACE -fsanitize=address,undefined)
+endif()
+
+add_library(yarpgen_core src/value.cpp)
+target_include_directories(yarpgen_core PUBLIC src)
+target_link_libraries(yarpgen_core PUBLIC yarpgen_build_options)
 
 add_executable(yarpgen src/main.cpp)
-target_link_libraries(yarpgen PRIVATE yarpgen_build_options)
+target_link_libraries(yarpgen PRIVATE yarpgen_core)
 
 install(TARGETS yarpgen RUNTIME DESTINATION bin)
 
@@ -19,4 +30,8 @@ if(BUILD_TESTING)
     set_tests_properties(cli_version PROPERTIES
         PASS_REGULAR_EXPRESSION "yarpgen-reimpl 0\\.1\\.0"
     )
+
+    add_executable(value_tests tests/value_tests.cpp)
+    target_link_libraries(value_tests PRIVATE yarpgen_core)
+    add_test(NAME value_semantics COMMAND value_tests)
 endif()
