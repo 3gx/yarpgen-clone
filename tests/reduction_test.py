@@ -72,18 +72,25 @@ def main():
         print(f"reduced case is not interesting:\n{verified.stdout}{verified.stderr}", file=sys.stderr)
         return 1
 
-    (case / "func.c").write_text(
-        '#include "test.h"\n#ifndef VALUE\n#define VALUE 0\n#endif\n'
-        "void test_0(void) { int zero = 0; out = VALUE / zero; }\n"
-    )
-    unsafe = run(["./reproduce.sh"], case)
-    if unsafe.returncode == 0:
-        print("UB-introducing candidate was incorrectly accepted", file=sys.stderr)
-        return 1
-    if "sanitizer" not in (unsafe.stdout + unsafe.stderr).lower():
-        print(f"UB candidate failed for an unexpected reason:\n{unsafe.stdout}{unsafe.stderr}", file=sys.stderr)
-        return 1
-    print("reduction preserved the signature and rejected injected UB")
+    unsafe_bodies = {
+        "division by zero": "void test_0(void) { int zero = 0; out = VALUE / zero; }\n",
+        "uninitialized read": (
+            "void test_0(void) { long uninitialized; out = VALUE; "
+            "if (uninitialized) { out = VALUE; } }\n"
+        ),
+    }
+    for name, body in unsafe_bodies.items():
+        (case / "func.c").write_text(
+            '#include "test.h"\n#ifndef VALUE\n#define VALUE 0\n#endif\n' + body
+        )
+        unsafe = run(["./reproduce.sh"], case)
+        if unsafe.returncode == 0:
+            print(f"UB-introducing candidate ({name}) was incorrectly accepted", file=sys.stderr)
+            return 1
+        if "sanitizer" not in (unsafe.stdout + unsafe.stderr).lower():
+            print(f"UB candidate failed for an unexpected reason:\n{unsafe.stdout}{unsafe.stderr}", file=sys.stderr)
+            return 1
+    print("reduction preserved the signature and rejected injected UB and uninitialized reads")
     shutil.rmtree(root)
     return 0
 

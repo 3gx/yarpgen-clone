@@ -76,13 +76,34 @@ def sanitizer_check(candidate, spec, directory):
         ],
     }
     _, error = compile_link(config, candidate, spec, directory, "sanitizer")
-    return error
+    if error:
+        return error
+
+    compiler = "g++" if spec["language"] == "cpp" else "gcc"
+    status, _, stderr = invoke([
+        compiler,
+        standard_flag(spec["language"]),
+        "-O1",
+        "-fno-lto",
+        "-I", spec["header_dir"],
+        "-Wall",
+        "-Wextra",
+        "-Wuninitialized",
+        "-Wmaybe-uninitialized",
+        "-c", candidate,
+        "-o", directory / "gcc-warning-candidate.o",
+    ])
+    if status != 0:
+        return f"GCC warning-check compilation failed ({status}): {stderr}"
+    if UB_WARNING.search(stderr):
+        return f"UB-related GCC warning: {stderr}"
+    return ""
 
 
 def valgrind_check(candidate, spec, directory):
     config = {
         "compiler": "clang++" if spec["language"] == "cpp" else "clang",
-        "flags": ["-O1", "-g", "-Wall", "-Wextra"],
+        "flags": ["-O0", "-g", "-Wall", "-Wextra"],
     }
     _, error = compile_link(config, candidate, spec, directory, "valgrind")
     if error:
@@ -162,7 +183,7 @@ def main():
             interesting, message = ice_interesting(candidate, spec, directory)
         else:
             interesting, message = wrong_code_interesting(candidate, spec, directory)
-        if interesting and args.verify:
+        if interesting:
             error = valgrind_check(candidate, spec, directory)
             if error:
                 interesting = False

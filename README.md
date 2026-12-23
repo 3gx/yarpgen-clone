@@ -144,10 +144,11 @@ container and run:
 
 `reduce.sh` uses Ubuntu's C-Reduce with four workers. Every candidate must pass
 compiler-warning screening and an ASan/UBSan compile/link/run gate, and must
-preserve the exact ICE or target/reference checksum signature. Final
-`reproduce.sh` verification additionally runs Valgrind; it is not run on every
-C-Reduce attempt to avoid unnecessary overhead. The original function is saved
-as `func.original.c` or `func.original.cpp` before reduction.
+preserve the exact ICE or target/reference checksum signature. GCC
+uninitialized warnings are screened, and every otherwise-interesting candidate
+must also pass Valgrind at `-O0` so optimization cannot hide uninitialized
+reads. The original function is saved as `func.original.c` or
+`func.original.cpp` before reduction.
 Generator mismatches and sanitizer failures are deliberately not offered as
 compiler-bug reductions.
 
@@ -165,7 +166,8 @@ docker compose -f docker/compose.yaml run --rm yarpgen \
 
 The integration test compiles and runs generated C and C++ with GCC and Clang
 at several optimization levels, checks deterministic output and checksums, and
-runs generated programs with ASan/UBSan.
+runs generated programs with ASan/UBSan and Valgrind. The script also accepts
+`--seeds N` and `--valgrind` for extended manual sweeps.
 
 ## Current limits
 
