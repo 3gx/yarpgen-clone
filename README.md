@@ -81,6 +81,43 @@ For C++, use `g++`, `-std=c++17`, and the `.cpp` files. Keep initialization and
 test functions in separate translation units and disable LTO for the standard
 configuration.
 
+## Run a differential campaign
+
+The campaign harness uses one to eight workers, runs each generated program
+with ASan/UBSan, and compares GCC and Clang at `-O0`, `-O2`, `-O3`, and
+`-O3 -mcpu=native`. Successful case directories are removed unless
+`--keep-all` is supplied. Failures retain sources, logs, and reproduction
+metadata.
+
+```sh
+docker compose -f docker/compose.yaml run --rm yarpgen \
+  python3 scripts/campaign.py --generator build/yarpgen \
+  --output artifacts/trial --tests 100 --workers 8
+```
+
+Use `--language c` or `--language cpp` to restrict languages,
+`--start-seed` to select the range, and `--no-policies` for a controlled
+policies-disabled comparison. `summary.json` contains status counts and
+aggregate generation metrics; `results.jsonl` records each case. The output
+path must be new so an earlier campaign cannot be overwritten accidentally.
+
+## Reduce a preserved failure
+
+For an ICE or wrong-code candidate, enter its case directory inside the
+container and run:
+
+```sh
+./reproduce.sh
+./reduce.sh
+```
+
+`reduce.sh` uses Ubuntu's C-Reduce with four workers. Every candidate must pass
+compiler-warning screening and an ASan/UBSan compile/link/run gate, and must
+preserve the exact ICE or target/reference checksum signature. The original
+function is saved as `func.original.c` or `func.original.cpp` before reduction.
+Generator mismatches and sanitizer failures are deliberately not offered as
+compiler-bug reductions.
+
 ## Sanitizer build of the generator
 
 ```sh

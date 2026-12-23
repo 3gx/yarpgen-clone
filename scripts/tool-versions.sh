@@ -7,7 +7,7 @@ printf 'Distribution: '
 . /etc/os-release
 printf '%s %s\n' "$ID" "$VERSION_ID"
 
-for tool in gcc g++ clang clang++ cmake ninja python3 llvm-cov creduce valgrind; do
+for tool in gcc g++ clang clang++ clang-format cmake ninja python3 llvm-cov creduce valgrind; do
     if command -v "$tool" >/dev/null 2>&1; then
         printf '\n== %s ==\n' "$tool"
         "$tool" --version 2>&1 | sed -n '1,3p'
@@ -18,5 +18,5 @@ done
 
 printf '\n== Package versions ==\n'
 dpkg-query -W -f='${binary:Package}\t${Version}\n' \
-    build-essential clang cmake creduce gcc g++ gcovr libclang-rt-dev llvm \
+    build-essential clang clang-format cmake creduce gcc g++ gcovr libclang-rt-dev llvm \
     ninja-build python3 valgrind

@@ -50,5 +50,18 @@ if(BUILD_TESTING)
             --work-dir ${CMAKE_CURRENT_BINARY_DIR}/generated-integration
             --seeds 2
     )
-    set_tests_properties(generated_differential PROPERTIES TIMEOUT 240)
+    set_tests_properties(generated_differential PROPERTIES TIMEOUT 240 RESOURCE_LOCK heavy_integration)
+
+    add_test(NAME campaign_smoke
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/campaign_test.py
+            --generator $<TARGET_FILE:yarpgen>
+            --work-dir ${CMAKE_CURRENT_BINARY_DIR}/campaign-integration
+    )
+    set_tests_properties(campaign_smoke PROPERTIES TIMEOUT 300 RESOURCE_LOCK heavy_integration)
+
+    add_test(NAME reduction_workflow
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reduction_test.py
+            --work-dir ${CMAKE_CURRENT_BINARY_DIR}/reduction-integration
+    )
+    set_tests_properties(reduction_workflow PROPERTIES TIMEOUT 360 RESOURCE_LOCK heavy_integration)
 endif()
