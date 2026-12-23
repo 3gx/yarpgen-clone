@@ -16,7 +16,7 @@ if(YARPGEN_ENABLE_SANITIZERS)
     target_link_options(yarpgen_build_options INTERFACE -fsanitize=address,undefined)
 endif()
 
-add_library(yarpgen_core src/value.cpp)
+add_library(yarpgen_core src/value.cpp src/expr.cpp)
 target_include_directories(yarpgen_core PUBLIC src)
 target_link_libraries(yarpgen_core PUBLIC yarpgen_build_options)
 
@@ -34,4 +34,8 @@ if(BUILD_TESTING)
     add_executable(value_tests tests/value_tests.cpp)
     target_link_libraries(value_tests PRIVATE yarpgen_core)
     add_test(NAME value_semantics COMMAND value_tests)
+
+    add_executable(expr_tests tests/expr_tests.cpp)
+    target_link_libraries(expr_tests PRIVATE yarpgen_core)
+    add_test(NAME expression_rewrites COMMAND expr_tests)
 endif()
