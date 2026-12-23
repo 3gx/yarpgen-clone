@@ -396,7 +396,10 @@ class Generator {
                                                ? static_cast<int>(random_index(15)) - 7
                                                : static_cast<int>(random_index(15)));
             }
-            Symbol symbol{field_access(object, field), type, value, category, 0, true};
+            // All generated bitfields are narrow enough for int to represent
+            // every value, so C and C++ integral promotion produces int.
+            const Type access_type = bitfield_width == 0 ? type : Type::SInt;
+            Symbol symbol{field_access(object, field), access_type, value, category, 0, true};
             symbol.addressable = bitfield_width == 0;
             environment_.add(std::move(symbol));
         }
@@ -407,7 +410,8 @@ class Generator {
     void add_pointer(unsigned index) {
         std::vector<const Symbol *> targets;
         for (const auto &symbol : environment_.symbols()) {
-            if (symbol.global && symbol.category == SymbolCategory::Input && symbol.addressable) {
+            if (symbol.global && symbol.category == SymbolCategory::Input && symbol.addressable &&
+                symbol.name.rfind("(*", 0) != 0) {
                 targets.push_back(&symbol);
             }
         }

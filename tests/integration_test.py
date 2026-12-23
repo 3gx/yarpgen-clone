@@ -73,6 +73,7 @@ def main():
                 "--output", source_dir,
                 "--functions", 2,
                 "--statements", 12,
+                "--globals", 12,
             ])
             if result.returncode != 0:
                 failures.append(f"generation failed for {seed}/{language}: {result.stderr}")
@@ -83,7 +84,7 @@ def main():
             repeat_dir = root / f"seed-{seed}-{language}-repeat"
             result = run([
                 generator, "--seed", seed, "--language", language,
-                "--output", repeat_dir, "--functions", 2, "--statements", 12,
+                "--output", repeat_dir, "--functions", 2, "--statements", 12, "--globals", 12,
             ])
             for name in (f"func.{extension}", f"driver.{extension}", "test.h", "manifest.json"):
                 if (source_dir / name).read_bytes() != (repeat_dir / name).read_bytes():

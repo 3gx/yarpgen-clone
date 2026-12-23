@@ -1,6 +1,7 @@
 #include "emit.h"
 #include "generator.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -41,6 +42,7 @@ void test_seed_corpus() {
             config.generation_policies = policies;
             config.functions = 2;
             config.statements = 12;
+            config.globals = 12;
             const auto program = generate_program(config);
             check(program.objects.size() == config.globals, "global object count");
             check(program.initial_globals.size() >= config.globals, "initial flattened global count");
@@ -53,6 +55,22 @@ void test_seed_corpus() {
                 check(symbol.value.data >= min_value(symbol.type) &&
                           symbol.value.data <= max_value(symbol.type),
                       "final global value is in range");
+            }
+            for (const auto &object : program.objects) {
+                if (object.kind != GlobalKind::Struct) {
+                    continue;
+                }
+                for (unsigned field = 0; field < object.field_types.size(); ++field) {
+                    if (object.bitfield_widths.at(field) == 0) {
+                        continue;
+                    }
+                    const std::string name = field_access(object, field);
+                    const auto found = std::find_if(
+                        program.final_globals.begin(), program.final_globals.end(),
+                        [&](const Symbol &symbol) { return symbol.name == name; });
+                    check(found != program.final_globals.end() && found->type == Type::SInt,
+                          "narrow bitfield reads promote to int");
+                }
             }
             check(!emit_function_source(program).empty(), "function source is nonempty");
             check(!emit_driver_source(program).empty(), "driver source is nonempty");
