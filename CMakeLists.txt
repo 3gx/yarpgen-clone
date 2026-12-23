@@ -64,4 +64,11 @@ if(BUILD_TESTING)
             --work-dir ${CMAKE_CURRENT_BINARY_DIR}/reduction-integration
     )
     set_tests_properties(reduction_workflow PROPERTIES TIMEOUT 360 RESOURCE_LOCK heavy_integration)
+
+    add_test(NAME policy_evaluation_smoke
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/evaluation_test.py
+            --generator $<TARGET_FILE:yarpgen>
+            --work-dir ${CMAKE_CURRENT_BINARY_DIR}/evaluation-integration
+    )
+    set_tests_properties(policy_evaluation_smoke PROPERTIES TIMEOUT 300 RESOURCE_LOCK heavy_integration)
 endif()

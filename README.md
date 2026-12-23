@@ -103,6 +103,25 @@ policies-disabled comparison. `summary.json` contains status counts and
 aggregate generation metrics; `results.jsonl` records each case. The output
 path must be new so an earlier campaign cannot be overwritten accidentally.
 
+## Evaluate generation policies
+
+The evaluator compares identical seeds with policies on and off, validates all
+compiled checksums, summarizes generated-feature diversity, and collects GCC
+`-fopt-info` and Clang YAML optimization records:
+
+```sh
+docker compose -f docker/compose.yaml run --rm yarpgen \
+  python3 scripts/evaluate.py --generator build/yarpgen \
+  --output artifacts/policy-evaluation --seeds 16 --repetitions 3 \
+  --workers 8 --language c
+```
+
+It writes `summary.json`, per-case `results.jsonl`, `environment.txt`, and a
+Markdown report. Ubuntu Clang has statistics disabled, so these emitted
+optimization records are explicitly **not** presented as the paper's direct
+LLVM optimization counters. Compiler source coverage is also outside the
+packaged-compiler-only scope.
+
 ## Reduce a preserved failure
 
 For an ICE or wrong-code candidate, enter its case directory inside the
