@@ -42,6 +42,54 @@ docker compose -f docker/compose.yaml run --rm yarpgen \
   ctest --test-dir build -j8 --output-on-failure
 ```
 
+## Generate a test
+
+```sh
+docker compose -f docker/compose.yaml run --rm yarpgen \
+  build/yarpgen --seed 42 --language c --output generated/seed-42-c
+docker compose -f docker/compose.yaml run --rm yarpgen \
+  build/yarpgen --seed 42 --language cpp --output generated/seed-42-cpp
+```
+
+Each output directory contains a test-function translation unit, an initialized
+checksum driver, `test.h`, and `manifest.json`. The manifest records the seed,
+configuration, expected checksum, global values, and generation statistics.
+The expected checksum is an additional generator oracle; differential testing
+does not require embedding it in the generated program.
+
+Useful controls include `--functions`, `--statements`, `--expr-depth`,
+`--max-nesting`, `--globals`, and `--no-policies`. Run `build/yarpgen --help`
+for defaults and accepted ranges.
+
+To compile a generated C test manually inside the container:
+
+```sh
+gcc -std=c11 -O2 -fno-lto -c generated/seed-42-c/func.c -o /tmp/func.o
+gcc -std=c11 -O2 -fno-lto -c generated/seed-42-c/driver.c -o /tmp/driver.o
+gcc /tmp/func.o /tmp/driver.o -o /tmp/generated-test
+/tmp/generated-test
+```
+
+For C++, use `g++`, `-std=c++17`, and the `.cpp` files. Keep initialization and
+test functions in separate translation units and disable LTO for the standard
+configuration.
+
+## Sanitizer build of the generator
+
+```sh
+docker compose -f docker/compose.yaml run --rm -e CC=clang -e CXX=clang++ \
+  yarpgen cmake -S . -B build-sanitize -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DYARPGEN_ENABLE_SANITIZERS=ON
+docker compose -f docker/compose.yaml run --rm yarpgen \
+  cmake --build build-sanitize -j4
+docker compose -f docker/compose.yaml run --rm yarpgen \
+  ctest --test-dir build-sanitize -j8 --output-on-failure
+```
+
+The integration test compiles and runs generated C and C++ with GCC and Clang
+at several optimization levels, checks deterministic output and checksums, and
+runs generated programs with ASan/UBSan.
+
 ## Source layout
 
 - `src/`: generator and command-line executable.

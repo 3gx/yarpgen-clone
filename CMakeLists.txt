@@ -16,7 +16,7 @@ if(YARPGEN_ENABLE_SANITIZERS)
     target_link_options(yarpgen_build_options INTERFACE -fsanitize=address,undefined)
 endif()
 
-add_library(yarpgen_core src/value.cpp src/expr.cpp)
+add_library(yarpgen_core src/value.cpp src/expr.cpp src/generator.cpp src/emit.cpp)
 target_include_directories(yarpgen_core PUBLIC src)
 target_link_libraries(yarpgen_core PUBLIC yarpgen_build_options)
 
@@ -38,4 +38,17 @@ if(BUILD_TESTING)
     add_executable(expr_tests tests/expr_tests.cpp)
     target_link_libraries(expr_tests PRIVATE yarpgen_core)
     add_test(NAME expression_rewrites COMMAND expr_tests)
+
+    add_executable(generator_tests tests/generator_tests.cpp)
+    target_link_libraries(generator_tests PRIVATE yarpgen_core)
+    add_test(NAME generator_properties COMMAND generator_tests)
+
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME generated_differential
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration_test.py
+            --generator $<TARGET_FILE:yarpgen>
+            --work-dir ${CMAKE_CURRENT_BINARY_DIR}/generated-integration
+            --seeds 2
+    )
+    set_tests_properties(generated_differential PROPERTIES TIMEOUT 240)
 endif()
