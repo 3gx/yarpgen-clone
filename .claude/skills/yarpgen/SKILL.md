@@ -144,7 +144,13 @@ symbols for `cc1`. `report` rebuilds `reports/metrics.md` from everything in
 
 ## Refreshing compilers
 
-`make image` after editing the tag in the `Makefile` and `docker/run.sh` pulls
-the current packages. apt.llvm.org does not keep old nightlies, so keep the
-old image if results must stay reproducible. Record `gcc-17 --version` and
-`clang-24 --version` in every report.
+```
+make refresh
+make test IMAGE=yarpgen-fable:YYYY-MM-DD
+```
+
+`make refresh` builds a new image from scratch under today's date, so the old
+image stays available. apt.llvm.org does not keep old nightlies: keep the old
+image for as long as its results must stay reproducible. Pass the new tag as
+`IMAGE=...` to every target. `harness/report.py` records the compiler
+versions in every metrics report.

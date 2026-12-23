@@ -7,10 +7,14 @@ OUT     ?= out/campaign
 CONFIG  ?= configs/default.json
 RUN      = YARPGEN_IMAGE=$(IMAGE) YARPGEN_CPUS=$(JOBS) docker/run.sh
 
-.PHONY: image build test campaign summary counters coverage seeded report shell
+.PHONY: image refresh build test campaign summary counters coverage seeded report shell
 
 image:            ## build the container from packaged compilers
 	docker build -t $(IMAGE) docker/
+
+refresh:          ## new image with today's compiler packages, under a dated tag
+	docker build --no-cache --pull -t yarpgen-fable:$$(date +%Y-%m-%d) docker/
+	@echo "use it with: make <target> IMAGE=yarpgen-fable:$$(date +%Y-%m-%d)"
 
 build:            ## build the generator and its tests
 	$(RUN) sh -c 'cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null && ninja -C build'
