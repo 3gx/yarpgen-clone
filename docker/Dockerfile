@@ -16,4 +16,9 @@ RUN mkdir -p /etc/apt/keyrings \
       g++ cmake ninja-build make python3 libc6-dev \
  && rm -rf /var/lib/apt/lists/* \
  && dpkg-query -W -f='${Package} ${Version}\n' > /etc/yarpgen-image-packages.txt
+# Test-case reducer and dynamic analysis, also from packages.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends cvise valgrind \
+ && rm -rf /var/lib/apt/lists/* \
+ && dpkg-query -W -f='${Package} ${Version}\n' > /etc/yarpgen-image-packages.txt
 WORKDIR /work

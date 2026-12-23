@@ -582,7 +582,7 @@ struct Gen {
 
   void generate(int stmts) {
     if (P.policies) P.shuffle(rng);
-    budget = stmts > 0 ? stmts : rng.range(40, 120);
+    budget = stmts > 0 ? stmts : rng.range(60, 300);
     // Many destinations keep stores live: a store that is overwritten before
     // the checksum is dead code to the compiler.
     int ni = rng.range(6, 20), nm = rng.range(4, 16), no = rng.range(8, 30);
@@ -822,7 +822,7 @@ int main(int argc, char **argv) {
               "  --seed N         random seed (default 1); same seed, same test\n"
               "  -o DIR           existing output directory (default .)\n"
               "  --no-policies    turn generation policies off (fixed, flat distributions)\n"
-              "  --stmts N        number of statements (default: random, 40 to 120)\n");
+              "  --stmts N        number of statements (default: random, 60 to 300)\n");
       return a == "--help" || a == "-h" ? 0 : 2;
     }
   }

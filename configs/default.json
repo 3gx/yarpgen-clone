@@ -1,0 +1,19 @@
+{
+  "comment": "Compiler configurations for a campaign. 'reference' builds define the expected behaviour together with the generator's prediction; 'sanitizer' builds check that tests are free of undefined behaviour; every other entry is a configuration under test.",
+  "compile_timeout": 120,
+  "run_timeout": 10,
+  "reference": ["gcc_O0", "clang_O0"],
+  "sanitizer": ["gcc_san", "clang_san"],
+  "configs": {
+    "gcc_O0": ["gcc-17", "-O0"],
+    "clang_O0": ["clang-24", "-O0"],
+    "gcc_san": ["gcc-17", "-O0", "-fsanitize=undefined,address", "-fno-sanitize-recover=all"],
+    "clang_san": ["clang-24", "-O0", "-fsanitize=undefined,address", "-fno-sanitize-recover=all"],
+    "gcc_O2": ["gcc-17", "-O2"],
+    "gcc_O3": ["gcc-17", "-O3"],
+    "gcc_O3_native": ["gcc-17", "-O3", "-mcpu=native"],
+    "clang_O2": ["clang-24", "-O2", "-mllvm", "-verify-machineinstrs"],
+    "clang_O3": ["clang-24", "-O3", "-mllvm", "-verify-machineinstrs"],
+    "clang_O3_native": ["clang-24", "-O3", "-mcpu=native", "-mllvm", "-verify-machineinstrs"]
+  }
+}
