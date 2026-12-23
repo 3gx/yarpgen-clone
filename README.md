@@ -6,8 +6,17 @@ UB-free C/C++ test generation, generation diversity, differential compiler
 testing, and safe reduction on Linux/AArch64.
 
 Read `AGENTS.md` for binding development, dependency, safety, and resource
-rules. The implementation is currently at an early stage; this document lists
-commands as they become functional.
+rules. The core generator, differential campaign harness, safe reduction, and
+policy evaluation are functional; current limits are documented below.
+
+For a complete container image build, project build, and test run, use:
+
+```sh
+scripts/check.sh
+```
+
+The script caps compilation at four jobs and CTest at eight workers. Set
+`BUILD_DIR` or `BUILD_TYPE` to override those CMake defaults.
 
 ## Container
 
@@ -99,8 +108,9 @@ docker compose -f docker/compose.yaml run --rm yarpgen \
 
 Use `--language c` or `--language cpp` to restrict languages,
 `--start-seed` to select the range, and `--no-policies` for a controlled
-policies-disabled comparison. `summary.json` contains status counts and
-aggregate generation metrics; `results.jsonl` records each case. The output
+policies-disabled comparison. `summary.json` contains status counts, aggregate
+generation metrics, and candidate clusters grouped by ICE or mismatch
+signature; `results.jsonl` records each case. The output
 path must be new so an earlier campaign cannot be overwritten accidentally.
 
 ## Evaluate generation policies
@@ -156,6 +166,17 @@ docker compose -f docker/compose.yaml run --rm yarpgen \
 The integration test compiles and runs generated C and C++ with GCC and Clang
 at several optimization levels, checks deterministic output and checksums, and
 runs generated programs with ASan/UBSan.
+
+## Current limits
+
+- Core programs are loop-free and integer-focused; floating point, vectors, and
+  loops remain deferred experimental features.
+- Array elements are statically validated, bitfields are input-only, and
+  generated pointers are read-only pointers to live input objects.
+- Distro compiler packages are not represented as top-of-trunk builds.
+- Direct LLVM statistics and instrumented compiler source coverage are not
+  available under the no-compiler-build policy; optimization records are a
+  separate, incomplete metric.
 
 ## Source layout
 
