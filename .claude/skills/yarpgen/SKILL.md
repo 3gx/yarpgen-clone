@@ -30,6 +30,16 @@ make campaign MINUTES=60 JOBS=8 OUT=out/campaign
 make summary OUT=out/campaign
 ```
 
+For C++ tests add `CONFIG=configs/cxx.json OUT=out/campaign-cxx`.
+
+Two rules before starting anything: add up the threads of everything already
+running (8 in total, `JOBS` sets a container's share), and never run a target
+that rebuilds (`build`, `test`, `campaign`, `counters`, `coverage`, `seeded`)
+while a campaign is running, because the campaign is using `build/yarpgen`.
+To extend a running setup, call `docker/run.sh python3 harness/campaign.py run
+...` directly. To try a changed generator, build it into another directory
+and point `YARPGEN_BIN` at it.
+
 Running the same command again extends the campaign: seeds continue after the
 highest one recorded and results are added to the same directory. Results are
 `out/<name>/results-w*.jsonl` (one line per test) and `summary.json`.
@@ -57,6 +67,14 @@ files and `failure.txt` (status per configuration and compiler output).
 A test is reproducible from its seed and the generator version alone.
 
 ## Reduce a failure
+
+First get a fingerprint, so tests that hit the same bug land in one bucket:
+
+```
+docker/run.sh python3 harness/classify.py --dir out/campaign/failures/wrong_code/SEED --bad "clang-24 -O3"
+```
+
+Then reduce one test per bucket (add `--lang c++` to both tools for C++ tests):
 
 ```
 docker/run.sh python3 harness/reduce.py --dir out/campaign/failures/wrong_code/SEED \
@@ -97,6 +115,19 @@ without policies, a 95% test per counter, and the geometric mean of ratios.
 GCC counters come from `-fdump-statistics`. The packaged Clang has statistics
 compiled out, so its proxy is how often each pass changed the code. Reports
 are `out/counters/<compiler>-report.json`.
+
+## Coverage and the metrics report
+
+```
+make coverage JOBS=3
+make report
+```
+
+`coverage` runs compilations under valgrind's callgrind. For Clang it reports
+executed functions and lines of libLLVM by area. For GCC it can only report
+the share of `cc1`'s machine instructions, because Debian packages no debug
+symbols for `cc1`. `report` rebuilds `reports/metrics.md` from everything in
+`out/`. `reports/results.md` is written by hand around those numbers.
 
 ## Change the generator
 

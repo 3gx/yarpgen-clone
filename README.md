@@ -25,7 +25,13 @@ make build                      # build the generator
 make test                       # rule check + 80-test differential self-test
 make campaign MINUTES=60 JOBS=8 # hunt for bugs; run again to extend
 make summary
+make campaign CONFIG=configs/cxx.json OUT=out/campaign-cxx   # the same for C++ tests
+make counters coverage report   # diversity and coverage metrics, then reports/metrics.md
+make seeded                     # prove the pipeline on a deliberately broken compiler
 ```
+
+Use at most 8 threads in total across everything that is running, and never
+rebuild while a campaign is running (see `AGENTS.md`).
 
 One test by hand:
 
@@ -41,7 +47,8 @@ docker/run.sh sh -c 'mkdir -p /tmp/t && build/yarpgen --seed 42 -o /tmp/t && ls 
 | `expected.txt` | the checksum the generator predicts |
 | `meta.json` | shuffled parameters and counts, for diversity metrics |
 
-Generator options: `--seed N`, `-o DIR`, `--no-policies`, `--stmts N`.
+Generator options: `--seed N`, `-o DIR`, `--std c|c++`, `--no-policies`,
+`--stmts N`. With `--std c++` the files are `func.cpp` and `driver.cpp`.
 
 ## What is where
 
@@ -52,7 +59,10 @@ Generator options: `--seed N`, `-o DIR`, `--no-policies`, `--stmts N`.
 | `tests/test_rewrites.cpp` | exhaustive check of the rewrite rules |
 | `harness/campaign.py` | generate, compile, run, compare, classify |
 | `harness/reduce.py` | C-Vise reduction with UB guards |
+| `harness/classify.py` | bucket a failure by crash message or hiding pass |
 | `harness/counters.py` | optimization counters with and without policies |
+| `harness/coverage.py` | coverage approximation of the packaged compilers |
+| `harness/report.py` | metrics report from the results |
 | `harness/faulty_cc.py` | deliberately broken compiler for pipeline proofs |
 | `configs/` | compiler matrices |
 | `docker/` | container recipe and wrapper |

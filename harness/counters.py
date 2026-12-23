@@ -120,7 +120,7 @@ def cmd_report(opts):
     gp = [r for r in raw["reps"] if r["mode"] == "gp"]
     nogp = [r for r in raw["reps"] if r["mode"] == "nogp"]
     names = sorted({k for r in raw["reps"] for k in r["counters"]})
-    rows, cats, logs = [], {"better": 0, "worse": 0, "comparable": 0}, []
+    rows, cats, logs, logs_per_test = [], {"better": 0, "worse": 0, "comparable": 0}, [], []
     for name in names:
         xs = [r["counters"].get(name, 0) for r in gp]
         ys = [r["counters"].get(name, 0) for r in nogp]
@@ -131,6 +131,12 @@ def cmd_report(opts):
         ratio = mx / my if my > 0 else None
         if mx > 0 and my > 0:
             logs.append(math.log(mx / my))
+        # The same comparison per test instead of per unit of time: the two
+        # modes produce tests of different size, so both views are reported.
+        px = sum(r["counters"].get(name, 0) / max(1, r["tests"]) for r in gp) / len(gp)
+        py = sum(r["counters"].get(name, 0) / max(1, r["tests"]) for r in nogp) / len(nogp)
+        if px > 0 and py > 0:
+            logs_per_test.append(math.log(px / py))
         rows.append({"counter": name, "mean_with_policies": round(mx, 2),
                      "mean_without_policies": round(my, 2),
                      "ratio": round(ratio, 3) if ratio is not None else None,
@@ -148,6 +154,8 @@ def cmd_report(opts):
         "only_with_policies": sum(1 for r in rows if r["mean_without_policies"] == 0),
         "only_without_policies": sum(1 for r in rows if r["mean_with_policies"] == 0),
         "geometric_mean_ratio": round(math.exp(sum(logs) / len(logs)), 3) if logs else None,
+        "geometric_mean_ratio_per_test": (round(math.exp(sum(logs_per_test) / len(logs_per_test)), 3)
+                                          if logs_per_test else None),
         "rows": rows,
     }
     with open(os.path.join(opts.out, "%s-report.json" % opts.compiler), "w") as f:
