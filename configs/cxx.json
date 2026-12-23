@@ -1,0 +1,18 @@
+{
+  "comment": "C++ tests (yarpgen --std c++): bool, std::array, std::vector, std::valarray, .at() and static members, compiled as C++17 by the C++ front ends of the same two compilers.",
+  "language": "c++",
+  "compile_timeout": 180,
+  "run_timeout": 10,
+  "reference": ["gcc_O0", "clang_O0"],
+  "sanitizer": ["gcc_san", "clang_san"],
+  "configs": {
+    "gcc_O0": ["g++-17", "-std=c++17", "-O0"],
+    "clang_O0": ["clang++-24", "-std=c++17", "-O0"],
+    "gcc_san": ["g++-17", "-std=c++17", "-O0", "-fsanitize=undefined,address", "-fno-sanitize-recover=all"],
+    "clang_san": ["clang++-24", "-std=c++17", "-O0", "-fsanitize=undefined,address", "-fno-sanitize-recover=all"],
+    "gcc_O2": ["g++-17", "-std=c++17", "-O2"],
+    "gcc_O3_native": ["g++-17", "-std=c++17", "-O3", "-mcpu=native"],
+    "clang_O2": ["clang++-24", "-std=c++17", "-O2", "-mllvm", "-verify-machineinstrs"],
+    "clang_O3_native": ["clang++-24", "-std=c++17", "-O3", "-mcpu=native", "-mllvm", "-verify-machineinstrs"]
+  }
+}

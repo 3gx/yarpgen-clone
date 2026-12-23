@@ -21,4 +21,24 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends cvise valgrind \
  && rm -rf /var/lib/apt/lists/* \
  && dpkg-query -W -f='${Package} ${Version}\n' > /etc/yarpgen-image-packages.txt
+# C++ front end of the same GCC snapshot. Pinned to the installed gcc-17, so
+# this layer can never swap the compiler under test for a newer one.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      "g++-17=$(dpkg-query -W -f='${Version}' gcc-17)" \
+ && rm -rf /var/lib/apt/lists/* \
+ && dpkg-query -W -f='${Package} ${Version}\n' > /etc/yarpgen-image-packages.txt
+# Debug symbols of both compilers, for the coverage approximation
+# (harness/coverage.py). Pinned to the installed versions. apt.llvm.org keeps
+# only the latest nightly, so this layer fails once the nightly has moved on:
+# rebuild the whole image then.
+RUN echo "deb http://deb.debian.org/debian-debug unstable-debug main" \
+      > /etc/apt/sources.list.d/debian-debug.list \
+ && apt-get update \
+ && CC1PKG="$(dpkg -S "$(gcc-17 -print-prog-name=cc1)" | cut -d: -f1)" \
+ && apt-get install -y --no-install-recommends \
+      "${CC1PKG}-dbgsym=$(dpkg-query -W -f='${Version}' "${CC1PKG}")" \
+      "libllvm24-dbgsym=$(dpkg-query -W -f='${Version}' libllvm24)" \
+ && rm -rf /var/lib/apt/lists/* \
+ && dpkg-query -W -f='${Package} ${Version}\n' > /etc/yarpgen-image-packages.txt
 WORKDIR /work

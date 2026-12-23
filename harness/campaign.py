@@ -23,7 +23,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GEN = os.path.join(ROOT, "build", "yarpgen")
+# YARPGEN_BIN selects another generator build, e.g. one under test.
+GEN = os.environ.get("YARPGEN_BIN") or os.path.join(ROOT, "build", "yarpgen")
 
 ICE_RE = re.compile(
     r"internal compiler error|Please submit a full bug report|PLEASE submit a bug report"
@@ -33,6 +34,16 @@ OOM_RE = re.compile(r"out of memory|virtual memory exhausted|[Cc]annot allocate 
 
 META_KEYS = ("expr_nodes", "stmts", "nodes", "ops", "rewrites", "contexts", "const_contexts",
              "consts", "consts_reused", "cse_added", "cse_reused", "variables", "functions")
+
+
+def load_config(path):
+    """Read a compiler matrix and derive what follows from its language."""
+    with open(path) as f:
+        cfg = json.load(f)
+    cxx = cfg.get("language", "c") == "c++"
+    cfg["sources"] = ["func.cpp", "driver.cpp"] if cxx else ["func.c", "driver.c"]
+    cfg["gen_args"] = ["--std", "c++"] if cxx else []
+    return cfg
 
 
 def cpu_now():
@@ -61,7 +72,7 @@ def build_and_run(name, cmd, d, cfg):
 
     Returns (status, log, compile cpu, run cpu, program output).
     """
-    rc, _, err, tc = run_cmd(cmd + ["-w", "func.c", "driver.c", "-o", name], d,
+    rc, _, err, tc = run_cmd(cmd + ["-w"] + cfg["sources"] + ["-o", name], d,
                              cfg["compile_timeout"], limit_compiler_memory)
     if rc is None:
         return "compile_timeout", err, tc, 0.0, None
@@ -111,7 +122,7 @@ def test_one(seed, opts, cfg):
     os.makedirs(d)
     # A fixed share of tests runs without policies (paper, end of section 4.3).
     policies = (seed % 100) >= opts.no_policies_percent
-    gen_cmd = [GEN, "--seed", str(seed), "-o", d]
+    gen_cmd = [GEN, "--seed", str(seed), "-o", d] + cfg["gen_args"]
     if not policies:
         gen_cmd.append("--no-policies")
     if opts.stmts:
@@ -196,8 +207,7 @@ def cmd_run(opts):
         sys.exit("build the generator first: %s is missing" % GEN)
     if opts.jobs > 8:
         sys.exit("at most 8 jobs (AGENTS.md, rule 5)")
-    with open(opts.config) as f:
-        cfg = json.load(f)
+    cfg = load_config(opts.config)
     os.makedirs(opts.out, exist_ok=True)
     os.makedirs(opts.tmp, exist_ok=True)
     start_seed = opts.seed_base
@@ -216,7 +226,9 @@ def cmd_run(opts):
         f.write(json.dumps({"start": t0, "wall_seconds": round(time.time() - t0, 1),
                             "jobs": opts.jobs, "start_seed": start_seed,
                             "config": opts.config}) + "\n")
-    cmd_summary(opts)
+    summary = cmd_summary(opts)
+    if opts.require_clean and set(summary["outcomes"]) != {"ok"}:
+        sys.exit("not clean: %s" % summary["outcomes"])
 
 
 def share(d):
@@ -268,8 +280,7 @@ def cmd_summary(opts):
     recs = load(opts.out)
     if not recs:
         sys.exit("no results in %s" % opts.out)
-    with open(opts.config) as f:
-        cfg = json.load(f)
+    cfg = load_config(opts.config)
     n = len(recs)
     outcomes, per_cfg = {}, {}
     cpu_gen, cpu_c, cpu_r = 0.0, {}, {}
@@ -320,6 +331,7 @@ def cmd_summary(opts):
             brief[k] = {x: y for x, y in brief[k].items()
                         if x not in ("operator_share", "rewrites_by_operator")}
     print(json.dumps(brief, indent=1))
+    return summary
 
 
 def main():
@@ -338,6 +350,8 @@ def main():
             p.add_argument("--no-policies-percent", type=int, default=20,
                            help="percent of tests generated without policies")
             p.add_argument("--stmts", type=int, default=0, help="statements per test (0: generator default)")
+            p.add_argument("--require-clean", action="store_true",
+                           help="exit with an error unless every test is ok (self-test)")
     opts = ap.parse_args()
     (cmd_run if opts.cmd == "run" else cmd_summary)(opts)
 
