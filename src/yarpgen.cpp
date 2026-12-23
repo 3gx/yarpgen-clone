@@ -782,6 +782,19 @@ static std::string ref(const Gen &g, int var, int ptr) {
   return ptr >= 0 ? "(*" + g.ptrs[ptr].name + ")" : g.vars[var].name;
 }
 
+static std::string emit(const Gen &g, const Expr &e);
+
+// One arm of a conditional. In C++ a conditional whose arms are lvalues of
+// the same type is itself an lvalue, and a bit-field if an arm is one; how
+// such a result promotes is not something to rely on across compilers. A
+// unary plus turns a bit-field arm into the promoted int the evaluator
+// assumes. C promotes both arms anyway.
+static std::string arm(const Gen &g, const Expr &e) {
+  std::string s = emit(g, e);
+  if (g.cxx && e.kind == Expr::VAR && g.vars[e.var].bf) return "(+" + s + ")";
+  return s;
+}
+
 static std::string emit(const Gen &g, const Expr &e) {
   switch (e.kind) {
     case Expr::CONST: return lit(e.type, e.val);
@@ -791,7 +804,7 @@ static std::string emit(const Gen &g, const Expr &e) {
     case Expr::BINARY:
       return "(" + emit(g, *e.k[0]) + " " + OP_STR[e.op] + " " + emit(g, *e.k[1]) + ")";
     case Expr::TERNARY:
-      return "(" + emit(g, *e.k[0]) + " ? " + emit(g, *e.k[1]) + " : " + emit(g, *e.k[2]) + ")";
+      return "(" + emit(g, *e.k[0]) + " ? " + arm(g, *e.k[1]) + " : " + arm(g, *e.k[2]) + ")";
   }
   return "";
 }
