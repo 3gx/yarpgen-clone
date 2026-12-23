@@ -58,6 +58,7 @@ struct Rng {
 // ---------------------------------------------------------------- types
 enum TypeId {
   T_SCHAR, T_UCHAR, T_SHORT, T_USHORT, T_INT, T_UINT, T_LONG, T_ULONG, T_LLONG, T_ULLONG,
+  T_BOOL,  // C++ only
   T_COUNT
 };
 struct TypeInfo {
@@ -74,6 +75,7 @@ static const TypeInfo TI[T_COUNT] = {
     {"int", 32, true, 3, ""},          {"unsigned int", 32, false, 3, "U"},
     {"long", 64, true, 4, "L"},        {"unsigned long", 64, false, 4, "UL"},
     {"long long", 64, true, 5, "LL"},  {"unsigned long long", 64, false, 5, "ULL"},
+    {"bool", 1, false, 0, ""},
 };
 static Desc desc(TypeId t) { return Desc{TI[t].bits, TI[t].sgn}; }
 static TypeId promote(TypeId t) { return TI[t].rank < 3 ? T_INT : t; }
@@ -98,11 +100,37 @@ static const char *OP_NAME[OP_COUNT] = {"plus", "neg", "bitnot", "lognot", "add"
 // ---------------------------------------------------------------- IR
 struct Var {
   enum Cat { INPUT, MIXED, OUTPUT, LOCAL };
-  std::string name;
+  std::string name;  // how the object is spelled in expressions: x, a[2], s.m1
   TypeId type;
   Cat cat;
   bool is_const;
   i128 init;
+  int agg = -1;      // owning array or struct, -1 for a standalone variable
+  int bf = 0;        // bit-field width, 0 if not a bit-field
+  bool is_static = false;  // C++ only: static data member
+};
+// The range of values the object can hold.
+static Desc vdesc(const Var &v) { return v.bf ? Desc{v.bf, TI[v.type].sgn} : desc(v.type); }
+// Conversion of a value to a type. Conversion to bool is a test against zero.
+static i128 conv(TypeId t, i128 v) { return t == T_BOOL ? (i128)(v != 0) : wrap(desc(t), v); }
+static i128 vconv(const Var &var, i128 v) { return var.bf ? wrap(vdesc(var), v) : conv(var.type, v); }
+
+// A global array or struct. Each element or member is a Var of its own, so
+// value tracking does not care about aggregates at all.
+struct Agg {
+  bool is_struct;
+  std::string name;
+  TypeId elem;
+  Var::Cat cat;
+  bool is_const;
+  std::vector<int> members;
+  int akind = 0;  // arrays in C++: 0 C array, 1 std::array, 2 std::vector, 3 std::valarray
+};
+// A global pointer that always points at one global object. The compiler
+// under test cannot see where it points.
+struct Ptr {
+  std::string name;
+  int target;
 };
 
 struct Expr;
@@ -113,12 +141,14 @@ struct Expr {
   TypeId type = T_INT;  // result type; for CAST also the target type
   i128 val = 0;         // concrete value at this point of execution
   int var = -1;
+  int ptr = -1;         // VAR only: access through this pointer instead of by name
   std::vector<EP> k;
 };
 
 struct Stmt {
   enum Kind { DECL, ASSIGN, IF } kind = DECL;
   int var = -1;
+  int ptr = -1;  // ASSIGN only: store through this pointer
   EP e;
   std::vector<Stmt> a, b;
   bool has_else = false;
@@ -138,6 +168,7 @@ static EP mk_const(TypeId t, i128 v) {
 static EP clone(const Expr &e) {
   EP c(new Expr);
   c->kind = e.kind; c->op = e.op; c->type = e.type; c->val = e.val; c->var = e.var;
+  c->ptr = e.ptr;
   for (auto &kid : e.k) c->k.push_back(clone(*kid));
   return c;
 }
@@ -184,6 +215,12 @@ struct Params {
   int max_depth = 5;
   double const_input_p = 0.3;
   int block_stmts = 12;
+  double ptr_p = 0.3;       // access through a pointer when one exists
+  double bitfield_p = 0.3;  // a struct member is a bit-field
+  // C++ only
+  double akind_w[4] = {2, 1, 1, 1};  // C array, std::array, std::vector, std::valarray
+  double at_p = 0.3;                 // element access through .at(i) instead of [i]
+  double static_p = 0.2;             // a struct member is static
 
   void without_policies() {
     policies = false;
@@ -211,13 +248,18 @@ struct Params {
     max_depth = r.range(3, 6);
     const_input_p = P[r.below(6)];
     block_stmts = r.range(6, 20);
+    ptr_p = P[r.below(6)];
+    bitfield_p = P[r.below(6)];
+    sk(akind_w, 4);
+    at_p = P[r.below(6)];
+    static_p = P[r.below(6)];
   }
 };
 
 struct Stats {
   long rewrites[OP_COUNT] = {};
   long ctx_started[C_COUNT] = {};
-  long const_ctx = 0, cse_added = 0, cse_reused = 0, const_reused = 0, consts = 0;
+  long const_ctx = 0, cse_added = 0, cse_reused = 0, const_reused = 0, consts = 0, via_ptr = 0;
 };
 
 // ---------------------------------------------------------------- generator
@@ -227,11 +269,20 @@ struct Gen {
   Stats st;
   std::vector<Var> vars;
   std::vector<i128> state;  // current value of every variable
+  std::vector<Agg> aggs;
+  std::vector<Ptr> ptrs;
+  std::vector<std::vector<int>> ptrs_of;  // pointers aimed at each variable
   std::vector<int> inputs, mixed, outputs, scope;
   struct Cse {
     EP e;
     int max_local;
+    int size;
   };
+  // Nodes still allowed in the current statement's expression. Reused
+  // subexpressions can contain each other, so without a cap expressions grow
+  // exponentially (one early test reached 238 MB of source).
+  int node_budget = 0;
+  static constexpr int MAX_EXPR_NODES = 300, MAX_CSE_NODES = 48;
   std::vector<Cse> cse;
   struct KConst {
     TypeId t;
@@ -241,6 +292,7 @@ struct Gen {
   std::vector<std::vector<Stmt>> funcs;
   int budget = 0;
   int max_if_depth = 3;
+  bool cxx = false;  // emit C++ instead of C
 
   struct Cx {
     int op = C_NONE;  // operator context
@@ -249,11 +301,21 @@ struct Gen {
 
   explicit Gen(uint64_t seed) : rng(seed) {}
 
-  int new_var(Var::Cat cat, TypeId t, const char *prefix, i128 init, bool is_const) {
+  int add_var(Var v) {
     int id = (int)vars.size();
-    vars.push_back(Var{std::string(prefix) + std::to_string(id), t, cat, is_const, init});
-    state.push_back(init);
+    state.push_back(v.init);
+    vars.push_back(std::move(v));
+    ptrs_of.emplace_back();
     return id;
+  }
+  int new_var(Var::Cat cat, TypeId t, const char *prefix, i128 init, bool is_const) {
+    return add_var(Var{std::string(prefix) + std::to_string(vars.size()), t, cat, is_const, init});
+  }
+  // Maybe reach a variable through one of the pointers aimed at it.
+  int pick_ptr(int var) {
+    if (ptrs_of[var].empty() || !rng.chance(P.ptr_p)) return -1;
+    ++st.via_ptr;
+    return ptrs_of[var][rng.below(ptrs_of[var].size())];
   }
 
   // -------- analysis: type, value, and UB removal for one node whose
@@ -262,10 +324,11 @@ struct Gen {
     switch (e->kind) {
       case Expr::CONST: break;
       case Expr::VAR:
-        e->type = vars[e->var].type;
+        // A bit-field narrower than int promotes to int whatever its sign.
+        e->type = vars[e->var].bf ? T_INT : vars[e->var].type;
         e->val = state[e->var];
         break;
-      case Expr::CAST: e->val = wrap(desc(e->type), e->k[0]->val); break;
+      case Expr::CAST: e->val = conv(e->type, e->k[0]->val); break;
       case Expr::UNARY: {
         Expr *x = e->k[0].get();
         if (e->op == U_LOGNOT) {
@@ -440,6 +503,7 @@ struct Gen {
         const std::vector<int> &c = *cand[rng.weighted(w, 3)];
         EP e = mk(Expr::VAR);
         e->var = c[rng.below(c.size())];
+        e->ptr = pick_ptr(e->var);
         finish(e.get());
         return e;
       }
@@ -464,8 +528,9 @@ struct Gen {
         ++st.const_ctx;
       }
     }
+    --node_budget;
     int kind = 0;
-    if (depth < P.max_depth) {
+    if (depth < P.max_depth && node_budget > 0) {
       double w[6];
       memcpy(w, P.node_w, sizeof w);
       if (depth == 0) w[0] = 0;  // a statement's expression is never a bare leaf
@@ -500,15 +565,20 @@ struct Gen {
         e->type = (TypeId)rng.weighted(P.cast_w, T_COUNT);
         e->k.push_back(gen_expr(depth + 1, cx));
         break;
-      default:
-        e = clone(*cse[rng.below(cse.size())].e);
+      default: {
+        const Cse &c = cse[rng.below(cse.size())];
+        if (c.size > node_budget) return gen_leaf(cx);
+        node_budget -= c.size;
+        e = clone(*c.e);
         refinish(e.get());
         ++st.cse_reused;
         return e;
+      }
     }
     finish(e.get());
-    if (P.cse_add_p > 0 && tree_size(*e) >= 3 && rng.chance(P.cse_add_p)) {
-      Cse c{clone(*e), max_local(*e)};
+    int size = tree_size(*e);
+    if (P.cse_add_p > 0 && size >= 3 && size <= MAX_CSE_NODES && rng.chance(P.cse_add_p)) {
+      Cse c{clone(*e), max_local(*e), size};
       if (cse.size() < 16) cse.push_back(std::move(c));
       else cse[rng.below(cse.size())] = std::move(c);
       ++st.cse_added;
@@ -539,10 +609,11 @@ struct Gen {
       if (w[0] + w[1] + w[2] <= 0) w[1] = 1;
       Stmt s;
       s.kind = (Stmt::Kind)rng.weighted(w, 3);
+      node_budget = MAX_EXPR_NODES;
       s.e = gen_expr(0, cx);
       if (s.kind == Stmt::DECL) {
         TypeId t = (TypeId)rng.weighted(P.vtype_w, T_COUNT);
-        s.var = new_var(Var::LOCAL, t, "l_", wrap(desc(t), s.e->val), false);
+        s.var = new_var(Var::LOCAL, t, "l_", conv(t, s.e->val), false);
         scope.push_back(s.var);  // after the initializer: it must not use itself
       } else if (s.kind == Stmt::ASSIGN) {
         const std::vector<int> *cand[3] = {&scope, &mixed, &outputs};
@@ -550,7 +621,8 @@ struct Gen {
         for (int j = 0; j < 3; ++j) dw[j] = cand[j]->empty() ? 0 : P.dest_w[j];
         const std::vector<int> &c = *cand[rng.weighted(dw, 3)];
         s.var = c[rng.below(c.size())];
-        state[s.var] = wrap(desc(vars[s.var].type), s.e->val);
+        s.ptr = pick_ptr(s.var);
+        state[s.var] = vconv(vars[s.var], s.e->val);
       } else {
         bool taken = s.e->val != 0;
         s.has_else = rng.chance(P.else_p);
@@ -581,6 +653,7 @@ struct Gen {
   }
 
   void generate(int stmts) {
+    if (cxx) P.vtype_w[T_BOOL] = P.cast_w[T_BOOL] = 1;
     if (P.policies) P.shuffle(rng);
     budget = stmts > 0 ? stmts : rng.range(60, 300);
     // Many destinations keep stores live: a store that is overwritten before
@@ -588,7 +661,7 @@ struct Gen {
     int ni = rng.range(6, 20), nm = rng.range(4, 16), no = rng.range(8, 30);
     auto init_value = [&](TypeId t) {
       EP c = gen_const(Cx{});
-      return wrap(desc(t), c->val);
+      return conv(t, c->val);
     };
     for (int i = 0; i < ni; ++i) {
       TypeId t = (TypeId)rng.weighted(P.vtype_w, T_COUNT);
@@ -601,6 +674,55 @@ struct Gen {
     for (int i = 0; i < no; ++i) {
       TypeId t = (TypeId)rng.weighted(P.vtype_w, T_COUNT);
       outputs.push_back(new_var(Var::OUTPUT, t, "out_", init_value(t), false));
+    }
+    // Arrays and structs: every element or member becomes a variable.
+    int na = rng.range(0, 4), ns = rng.range(0, 3);
+    for (int i = 0; i < na + ns; ++i) {
+      Agg a;
+      a.is_struct = i >= na;
+      a.name = std::string(a.is_struct ? "s_" : "a_") + std::to_string(aggs.size());
+      a.cat = (Var::Cat)rng.below(3);
+      a.is_const = a.cat == Var::INPUT && rng.chance(P.const_input_p);
+      a.elem = (TypeId)rng.weighted(P.vtype_w, T_COUNT);
+      if (cxx && !a.is_struct) {
+        a.akind = rng.weighted(P.akind_w, 4);
+        // std::vector<bool> is a packed special case without real elements.
+        if (a.elem == T_BOOL && a.akind == 2) a.akind = 1;
+      }
+      std::vector<int> &list = a.cat == Var::INPUT ? inputs : a.cat == Var::MIXED ? mixed : outputs;
+      int n = rng.range(2, 8);
+      for (int j = 0; j < n; ++j) {
+        Var v;
+        v.cat = a.cat;
+        v.is_const = a.is_const;
+        v.agg = (int)aggs.size();
+        v.type = a.elem;
+        if (a.is_struct) {
+          v.type = (TypeId)rng.weighted(P.vtype_w, T_COUNT);
+          // C bit-fields: int or unsigned with explicit sign, narrower than int.
+          if (rng.chance(P.bitfield_p)) {
+            v.type = rng.chance(0.5) ? T_INT : T_UINT;
+            v.bf = rng.range(1, 31);
+          }
+          v.is_static = cxx && !v.bf && rng.chance(P.static_p);
+          v.name = a.name + ".m" + std::to_string(j);
+        } else {
+          bool at = (a.akind == 1 || a.akind == 2) && rng.chance(P.at_p);
+          v.name = a.name + (at ? ".at(" : "[") + std::to_string(j) + (at ? ")" : "]");
+        }
+        v.init = vconv(v, gen_const(Cx{})->val);
+        int id = add_var(v);
+        a.members.push_back(id);
+        list.push_back(id);
+      }
+      aggs.push_back(a);
+    }
+    int np = rng.range(0, 6);
+    for (int i = 0; i < np; ++i) {
+      int target = (int)rng.below(vars.size());
+      if (vars[target].bf) continue;  // a bit-field has no address
+      ptrs_of[target].push_back((int)ptrs.size());
+      ptrs.push_back(Ptr{"p_" + std::to_string(ptrs.size()), target});
     }
     cbuf.clear();  // initial values stay hidden from the test functions
     int nf = rng.range(1, 3);
@@ -641,12 +763,29 @@ static std::string lit(TypeId t, i128 v) {
   return "(-" + u_to_s((u128)(-v)) + suf + ")";
 }
 // An initializer for a variable of any type; the value is in the type's range.
-static std::string init_lit(TypeId t, i128 v) { return lit(TI[t].bits == 64 ? t : T_LLONG, v); }
+static std::string init_lit(TypeId t, i128 v) {
+  if (t == T_BOOL) return v ? "true" : "false";
+  return lit(TI[t].bits == 64 ? t : T_LLONG, v);
+}
+// Declarator of an array in its chosen representation.
+static std::string array_decl(const Agg &a) {
+  std::string t = TI[a.elem].name, n = std::to_string(a.members.size());
+  switch (a.akind) {
+    case 1: return "std::array<" + t + ", " + n + "> " + a.name;
+    case 2: return "std::vector<" + t + "> " + a.name;
+    case 3: return "std::valarray<" + t + "> " + a.name;
+    default: return t + " " + a.name + "[" + n + "]";
+  }
+}
+
+static std::string ref(const Gen &g, int var, int ptr) {
+  return ptr >= 0 ? "(*" + g.ptrs[ptr].name + ")" : g.vars[var].name;
+}
 
 static std::string emit(const Gen &g, const Expr &e) {
   switch (e.kind) {
     case Expr::CONST: return lit(e.type, e.val);
-    case Expr::VAR: return g.vars[e.var].name;
+    case Expr::VAR: return ref(g, e.var, e.ptr);
     case Expr::CAST: return std::string("((") + TI[e.type].name + ")" + emit(g, *e.k[0]) + ")";
     case Expr::UNARY: return std::string("(") + OP_STR[e.op] + emit(g, *e.k[0]) + ")";
     case Expr::BINARY:
@@ -665,7 +804,7 @@ static void emit_block(const Gen &g, const std::vector<Stmt> &b, int ind, FILE *
       const Var &v = g.vars[s.var];
       fprintf(f, "%s%s %s = %s;\n", p, TI[v.type].name, v.name.c_str(), emit(g, *s.e).c_str());
     } else if (s.kind == Stmt::ASSIGN) {
-      fprintf(f, "%s%s = %s;\n", p, g.vars[s.var].name.c_str(), emit(g, *s.e).c_str());
+      fprintf(f, "%s%s = %s;\n", p, ref(g, s.var, s.ptr).c_str(), emit(g, *s.e).c_str());
     } else {
       fprintf(f, "%sif (%s) {\n", p, emit(g, *s.e).c_str());
       emit_block(g, s.a, ind + 1, f);
@@ -716,15 +855,47 @@ static void json_arr(FILE *f, const char *key, const double *w, int n, const cha
 static void write_all(const Gen &g, const std::string &dir, uint64_t seed) {
   static const char *CAT[] = {"input", "mixed", "output", "local"};
   FILE *f = open_out(dir, "init.h");
-  fprintf(f, "/* yarpgen-fable seed %llu */\n", (unsigned long long)seed);
+  // The guard lets both files be compiled as one unit (used by reduction).
+  fprintf(f, "/* yarpgen-fable seed %llu */\n#ifndef YARPGEN_INIT_H\n#define YARPGEN_INIT_H\n",
+          (unsigned long long)seed);
+  static const char *HDR[4] = {nullptr, "array", "vector", "valarray"};
+  for (int kind = 1; kind < 4; ++kind)
+    for (const Agg &a : g.aggs)
+      if (!a.is_struct && a.akind == kind) {
+        fprintf(f, "#include <%s>\n", HDR[kind]);
+        break;
+      }
   for (const Var &v : g.vars)
-    if (v.cat != Var::LOCAL)
+    if (v.cat != Var::LOCAL && v.agg < 0)
       fprintf(f, "extern %s%s %s; /* %s */\n", v.is_const ? "const " : "", TI[v.type].name,
               v.name.c_str(), CAT[v.cat]);
+  for (const Agg &a : g.aggs) {
+    const char *cq = a.is_const ? "const " : "";
+    if (!a.is_struct) {
+      fprintf(f, "extern %s%s; /* %s */\n", cq, array_decl(a).c_str(), CAT[a.cat]);
+      continue;
+    }
+    fprintf(f, "struct S_%s {\n", a.name.c_str());
+    for (size_t j = 0; j < a.members.size(); ++j) {
+      const Var &v = g.vars[a.members[j]];
+      if (v.bf)
+        fprintf(f, "  %s m%zu : %d;\n", v.type == T_INT ? "signed int" : "unsigned int", j, v.bf);
+      else
+        fprintf(f, "  %s%s%s m%zu;\n", v.is_static ? "static " : "",
+                v.is_static && v.is_const ? "const " : "", TI[v.type].name, j);
+    }
+    fprintf(f, "};\nextern %sstruct S_%s %s; /* %s */\n", cq, a.name.c_str(), a.name.c_str(),
+            CAT[a.cat]);
+  }
+  for (const Ptr &p : g.ptrs) {
+    const Var &t = g.vars[p.target];
+    fprintf(f, "extern %s%s *%s;\n", t.is_const ? "const " : "", TI[t.type].name, p.name.c_str());
+  }
   for (size_t i = 0; i < g.funcs.size(); ++i) fprintf(f, "void test_%zu(void);\n", i);
+  fprintf(f, "#endif\n");
   fclose(f);
 
-  f = open_out(dir, "func.c");
+  f = open_out(dir, g.cxx ? "func.cpp" : "func.c");
   fprintf(f, "/* yarpgen-fable seed %llu */\n#include \"init.h\"\n", (unsigned long long)seed);
   for (size_t i = 0; i < g.funcs.size(); ++i) {
     fprintf(f, "\nvoid test_%zu(void) {\n", i);
@@ -733,13 +904,39 @@ static void write_all(const Gen &g, const std::string &dir, uint64_t seed) {
   }
   fclose(f);
 
-  f = open_out(dir, "driver.c");
+  f = open_out(dir, g.cxx ? "driver.cpp" : "driver.c");
   fprintf(f, "/* yarpgen-fable seed %llu */\n#include <stdio.h>\n#include \"init.h\"\n\n",
           (unsigned long long)seed);
   for (const Var &v : g.vars)
-    if (v.cat != Var::LOCAL)
+    if (v.cat != Var::LOCAL && v.agg < 0)
       fprintf(f, "%s%s %s = %s;\n", v.is_const ? "const " : "", TI[v.type].name, v.name.c_str(),
               init_lit(v.type, v.init).c_str());
+  for (const Agg &a : g.aggs) {
+    const char *cq = a.is_const ? "const " : "";
+    if (a.is_struct)
+      fprintf(f, "%sstruct S_%s %s = {", cq, a.name.c_str(), a.name.c_str());
+    else
+      fprintf(f, "%s%s = {", cq, array_decl(a).c_str());
+    bool first = true;
+    for (int id : a.members) {
+      const Var &v = g.vars[id];
+      if (v.is_static) continue;
+      fprintf(f, "%s%s", first ? "" : ", ", init_lit(v.type, v.init).c_str());
+      first = false;
+    }
+    fprintf(f, "};\n");
+    for (size_t j = 0; j < a.members.size(); ++j) {
+      const Var &v = g.vars[a.members[j]];
+      if (v.is_static)
+        fprintf(f, "%s%s S_%s::m%zu = %s;\n", cq, TI[v.type].name, a.name.c_str(), j,
+                init_lit(v.type, v.init).c_str());
+    }
+  }
+  for (const Ptr &p : g.ptrs) {
+    const Var &t = g.vars[p.target];
+    fprintf(f, "%s%s *%s = &%s;\n", t.is_const ? "const " : "", TI[t.type].name, p.name.c_str(),
+            t.name.c_str());
+  }
   fprintf(f, "\nstatic unsigned long long checksum;\n"
              "static void hash(unsigned long long v) {\n"
              "  checksum ^= v + 0x9e3779b97f4a7c15ULL + (checksum << 6) + (checksum >> 2);\n"
@@ -759,10 +956,23 @@ static void write_all(const Gen &g, const std::string &dir, uint64_t seed) {
   long types[T_COUNT] = {};
   for (const Var &v : g.vars) ++types[v.type];
   f = open_out(dir, "meta.json");
-  fprintf(f, "{\n  \"seed\": %llu,\n  \"policies\": %s,\n", (unsigned long long)seed,
-          g.P.policies ? "true" : "false");
+  fprintf(f, "{\n  \"seed\": %llu,\n  \"language\": \"%s\",\n  \"policies\": %s,\n",
+          (unsigned long long)seed, g.cxx ? "c++" : "c", g.P.policies ? "true" : "false");
+  long akinds[4] = {}, nstatic = 0;
+  for (const Agg &a : g.aggs)
+    if (!a.is_struct) ++akinds[a.akind];
+  for (const Var &v : g.vars) nstatic += v.is_static;
+  fprintf(f, "  \"array_kinds\": {\"c_array\": %ld, \"std_array\": %ld, \"std_vector\": %ld, "
+             "\"std_valarray\": %ld},\n  \"static_members\": %ld,\n",
+          akinds[0], akinds[1], akinds[2], akinds[3], nstatic);
+  long nbf = 0, narr = 0, nstruct = 0;
+  for (const Var &v : g.vars) nbf += v.bf != 0;
+  for (const Agg &a : g.aggs) (a.is_struct ? nstruct : narr) += 1;
   fprintf(f, "  \"functions\": %zu,\n  \"variables\": %zu,\n  \"expr_nodes\": %ld,\n",
           g.funcs.size(), g.vars.size(), t.expr_nodes);
+  fprintf(f, "  \"arrays\": %ld,\n  \"structs\": %ld,\n  \"bitfields\": %ld,\n"
+             "  \"pointers\": %zu,\n  \"accesses_via_pointer\": %ld,\n",
+          narr, nstruct, nbf, g.ptrs.size(), g.st.via_ptr);
   fprintf(f, "  \"stmts\": {\"decl\": %ld, \"assign\": %ld, \"if\": %ld},\n", t.stmts[0], t.stmts[1],
           t.stmts[2]);
   fprintf(f, "  \"nodes\": {\"const\": %ld, \"var\": %ld, \"unary\": %ld, \"binary\": %ld, "
@@ -808,7 +1018,7 @@ static void write_all(const Gen &g, const std::string &dir, uint64_t seed) {
 int main(int argc, char **argv) {
   uint64_t seed = 1;
   std::string dir = ".";
-  bool policies = true;
+  bool policies = true, cxx = false;
   int stmts = 0;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -816,17 +1026,22 @@ int main(int argc, char **argv) {
     else if (a == "-o" && i + 1 < argc) dir = argv[++i];
     else if (a == "--no-policies") policies = false;
     else if (a == "--stmts" && i + 1 < argc) stmts = atoi(argv[++i]);
+    else if (a == "--std" && i + 1 < argc && (!strcmp(argv[i + 1], "c") || !strcmp(argv[i + 1], "c++")))
+      cxx = !strcmp(argv[++i], "c++");
     else {
       fprintf(stderr,
-              "usage: yarpgen [--seed N] [-o DIR] [--no-policies] [--stmts N]\n"
+              "usage: yarpgen [--seed N] [-o DIR] [--std c|c++] [--no-policies] [--stmts N]\n"
               "  --seed N         random seed (default 1); same seed, same test\n"
               "  -o DIR           existing output directory (default .)\n"
+              "  --std c|c++      language of the test (default c); C++ adds bool, std::array,\n"
+              "                   std::vector, std::valarray, .at() and static members\n"
               "  --no-policies    turn generation policies off (fixed, flat distributions)\n"
               "  --stmts N        number of statements (default: random, 60 to 300)\n");
       return a == "--help" || a == "-h" ? 0 : 2;
     }
   }
   Gen g(seed);
+  g.cxx = cxx;
   if (!policies) g.P.without_policies();
   g.generate(stmts);
   write_all(g, dir, seed);
