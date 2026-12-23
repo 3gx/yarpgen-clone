@@ -34,7 +34,7 @@ coverage: build   ## coverage approximation of both packaged compilers (valgrind
 	$(RUN) sh -c 'python3 harness/coverage.py run --compiler clang --tests 24 --jobs $(JOBS) --out out/coverage && python3 harness/coverage.py run --compiler gcc --tests 24 --jobs $(JOBS) --out out/coverage'
 
 report:           ## regenerate reports/metrics.md from the results in out/
-	$(RUN) python3 harness/report.py --campaign out/campaign --campaign out/campaign2 --campaign out/campaign-cxx --counters out/counters --coverage out/coverage -o reports/metrics.md
+	$(RUN) python3 harness/report.py $(foreach d,$(wildcard out/campaign*),--campaign $(d)) --counters out/counters --coverage out/coverage -o reports/metrics.md
 
 counters: build   ## optimization counters with and without policies, both compilers
 	$(RUN) sh -c 'python3 harness/counters.py run --compiler gcc --jobs $(JOBS) --out out/counters && python3 harness/counters.py run --compiler clang --jobs $(JOBS) --out out/counters'
