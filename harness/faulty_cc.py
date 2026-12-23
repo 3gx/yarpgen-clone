@@ -20,7 +20,7 @@ def main():
     if len(sys.argv) < 4 or sys.argv[1] != "--fault" or sys.argv[2] not in ("wrong", "ice"):
         sys.exit(__doc__)
     fault, args = sys.argv[2], sys.argv[3:]
-    sources = [a for a in args if a.endswith(".c") and os.path.exists(a)]
+    sources = [a for a in args if a.endswith((".c", ".cpp")) and os.path.exists(a)]
     temps = []
     try:
         for src in sources:

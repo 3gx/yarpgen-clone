@@ -12,7 +12,7 @@
     "clang_san": ["clang++-24", "-std=c++17", "-O0", "-fsanitize=undefined,address", "-fno-sanitize-recover=all"],
     "gcc_O2": ["g++-17", "-std=c++17", "-O2"],
     "gcc_O3_native": ["g++-17", "-std=c++17", "-O3", "-mcpu=native"],
-    "clang_O2": ["clang++-24", "-std=c++17", "-O2", "-mllvm", "-verify-machineinstrs"],
-    "clang_O3_native": ["clang++-24", "-std=c++17", "-O3", "-mcpu=native", "-mllvm", "-verify-machineinstrs"]
+    "clang_O2": ["clang++-24", "-std=c++17", "-O2", "-fverify-intermediate-code", "-mllvm", "-verify-machineinstrs"],
+    "clang_O3_native": ["clang++-24", "-std=c++17", "-O3", "-mcpu=native", "-fverify-intermediate-code", "-mllvm", "-verify-machineinstrs"]
   }
 }

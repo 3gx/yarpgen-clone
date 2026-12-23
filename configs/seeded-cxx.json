@@ -1,0 +1,58 @@
+{
+  "comment": "Seeded faults for C++ tests: the same two deliberately broken compilers as configs/seeded.json, wrapped around the C++ front ends.",
+  "language": "c++",
+  "compile_timeout": 120,
+  "run_timeout": 10,
+  "reference": [
+    "gcc_O0",
+    "clang_O0"
+  ],
+  "sanitizer": [
+    "gcc_san",
+    "clang_san"
+  ],
+  "configs": {
+    "gcc_O0": [
+      "g++-17",
+      "-std=c++17",
+      "-O0"
+    ],
+    "clang_O0": [
+      "clang++-24",
+      "-std=c++17",
+      "-O0"
+    ],
+    "gcc_san": [
+      "g++-17",
+      "-std=c++17",
+      "-O0",
+      "-fsanitize=undefined,address",
+      "-fno-sanitize-recover=all"
+    ],
+    "clang_san": [
+      "clang++-24",
+      "-std=c++17",
+      "-O0",
+      "-fsanitize=undefined,address",
+      "-fno-sanitize-recover=all"
+    ],
+    "seeded_wrong": [
+      "python3",
+      "/work/harness/faulty_cc.py",
+      "--fault",
+      "wrong",
+      "g++-17",
+      "-std=c++17",
+      "-O2"
+    ],
+    "seeded_ice": [
+      "python3",
+      "/work/harness/faulty_cc.py",
+      "--fault",
+      "ice",
+      "clang++-24",
+      "-std=c++17",
+      "-O2"
+    ]
+  }
+}

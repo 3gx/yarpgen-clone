@@ -5,9 +5,9 @@ reimplementation of YARPGen, the random C/C++ program generator for compiler
 testing described in `yarpgen-ooplsa-2020.pdf` (Livinskii, Babokin, Regehr,
 OOPSLA 2020). The original task statement is `prompt.md`.
 
-> **Status (2026-12-23):** written before any code exists, as the design
-> contract for the owner's review. Sections marked *planned* describe intent.
-> Update them as code lands, and delete this note once they match reality.
+> **Status (2026-12-23):** everything described here exists and has been run,
+> except where a section says otherwise. Results are in `reports/`. Section 9
+> lists what is done, what is not, and what awaits the owner's decision.
 
 ## 1. Hard rules
 
@@ -34,9 +34,9 @@ These come from the repository owner and override everything else here.
    text in the public GCC and LLVM bug trackers.
 8. **Never file upstream bug reports.** Prepare them; the owner decides.
 9. **Small reviewable commits**, local only. No remote, no push.
-10. **Budget:** the first run of work is limited to 1 hour of wall-clock time
-    in total. At the mark, stop and report. Extend only if the owner says so
-    (section 9).
+10. **Time-boxes.** The owner sets a wall-clock budget for each run of work.
+    At the mark: stop, commit, report. Extending is the owner's decision,
+    never yours. (First run: 1 hour, extended once by 1 hour.)
 
 ## 2. What YARPGen is and why it is valuable
 
@@ -158,6 +158,17 @@ target. For AArch64 Linux:
    test functions, hashes every output and mixed global, and prints the
    checksum.
 
+As implemented here:
+
+- An array element or struct member is tracked as a variable of its own, and
+  is always accessed with a constant index. Value tracking therefore never
+  sees aggregates.
+- Aggregates are not nested: no arrays of structs, no structs in structs.
+- A pointer aims at one global object for the whole test and is never
+  reassigned. The compiler under test cannot see where it points.
+- C++ output (`--std c++`) adds `bool`, the four array representations,
+  `.at()` and static members. Bit-fields keep the C restrictions in C++ too.
+
 Out of scope, as in the paper's own evaluation: floating point, vectors and
 loops (§3.5), and everything in the paper's limitations list (§3.6): pointer
 arithmetic, function calls inside tests, enums, classes, templates, lambdas,
@@ -188,67 +199,108 @@ dynamic memory.
   variables and the next 3%.
 
 Policies lower some optimization counters while raising most, so a fraction of
-campaign runs must use `--no-policies`. That switch also makes the paper's
-evaluation possible.
+campaign runs must use `--no-policies` (the harness default is 20% of tests).
+That switch also makes the paper's evaluation possible.
+
+Every weight lives in `Params` in `src/yarpgen.cpp`. Shuffling multiplies each
+weight by a random power of two between 1/8 and 8, and redraws the scalar
+probabilities. The shuffled parameters are: statement kinds; `else`
+probability; expression node kinds; unary operators; binary operators; leaf
+kinds; which variables are read; where results are stored; variable types;
+cast types; constant types; constant kinds; how reused constants are modified;
+context start probability and context kinds; constant-context probability and
+kinds; statement-region contexts and their length; how often subexpressions
+are saved for reuse; maximum expression depth; share of `const` inputs; block
+length; pointer use; bit-field share; and, for C++, array representation,
+`.at()` use and static members. `meta.json` records the values of each test.
 
 ## 6. Environment
 
-Host: Apple Silicon Mac. Experiments run in Docker (aarch64 Linux VM, 8 GB
-memory, CPU without SVE or SME). Base image: Debian unstable pinned to a dated
-snapshot, plus the apt.llvm.org repository. Versions as of 2026-12-23, to be
-confirmed when the image is built:
+Host: Apple Silicon Mac. Experiments run in Docker (aarch64 Linux VM, 8 GB of
+memory, CPU without SVE or SME). The image `yarpgen-fable:2026-12-23` is built
+by `make image` from `docker/Dockerfile`: Debian unstable plus apt.llvm.org.
+Everything in this table was verified inside the image.
 
 | Need | Package | Version | Notes |
 |---|---|---|---|
-| LLVM trunk | `clang-24` (apt.llvm.org nightly) | commit `0e1c622cc690`, 2026-12-22 | Release build, **no assertions, no `-stats`** |
-| GCC trunk | `gcc-17` (Debian unstable) | snapshot 2026-12-12 | `--enable-checking=yes,extra,rtl` |
-| Sanitizers | `libclang-rt-24-dev`, `libubsan1`, `libasan8` | match the compilers | MSan is Clang-only |
-| Reducer | `cvise` 2.12.0 (`creduce` 2.11.0 as fallback) | | |
-| Debug symbols | `libllvm24-dbgsym`, `gcc-17-aarch64-linux-gnu-dbgsym` | | for the coverage approximation |
-| Other | `valgrind` 3.27, `z3` 4.13, `cmake`, `ninja-build`, `python3` 3.14 | | |
+| LLVM trunk | `clang-24` | 24.0.0, commit `e0efca4b5626`, built 2026-12-23 | Release build: no assertions; `-mllvm -stats` prints "Statistics are disabled" |
+| GCC trunk | `gcc-17`, `g++-17` | 17.0.0 20261212, `r17-7533-ga244c599f08` | `--enable-checking=yes,extra,rtl` |
+| Sanitizers | `libclang-rt-24-dev`, `libubsan1`, `libasan8` | match the compilers | UBSan and ASan with both compilers; MSan works with Clang in this VM |
+| Reducer | `cvise` | 2.12.0 | |
+| Dynamic analysis | `valgrind` | 3.27.1 | callgrind runs both compilers |
+| Debug symbols | `libllvm24-dbgsym` | matches the nightly | Debian packages none for GCC's `cc1` |
+| Project build | `g++`, `cmake`, `ninja-build` | g++ 16.2.0 | Debian's default compiler builds this project |
 
-apt.llvm.org does not keep old nightlies. To reproduce a result, keep the dated
-image; rebuilding it later gives a newer compiler.
+Things to know:
+
+- The image is built from live repositories, not from a dated snapshot.
+  `/etc/yarpgen-image-packages.txt` inside it lists the exact versions.
+  apt.llvm.org keeps only the latest nightly, so keep the image to reproduce
+  a result; rebuilding later gives newer compilers.
+- Layers that add packages pin them to the installed compiler versions, so
+  they fail instead of silently upgrading the compiler under test.
+- `-mcpu=native` resolves here to generic Armv8-A plus the detected features,
+  for both compilers. Binaries built with it run in this VM.
+- The largest tests make a single process peak at 2 to 3 GB of memory.
+  Typical use is far lower, and 5 jobs have run for 25 minutes without
+  trouble. Read `peak_child_rss_mb` in a summary before using 8.
+- The 8-thread limit is across all running containers. `docker/run.sh` takes
+  `YARPGEN_CPUS`; add up what is running before starting something else.
 
 ### Approved deviations from the paper
 
 | Paper | Here | Root cause |
 |---|---|---|
 | x86-64 targets | AArch64 only | owner's constraint; host is arm64 |
-| LLVM with assertions | packaged release build, with the verifiers that exist in release builds switched on | no arm64 package of LLVM trunk has assertions; fewer LLVM crashes will be detected |
-| LLVM `-stats` counters | per-pass "pass changed the code" counts, plus function execution counts from valgrind | statistics are compiled out of release builds |
+| LLVM with assertions | packaged release build with the IR verifier (`-fverify-intermediate-code`) and the machine verifier (`-verify-machineinstrs`) switched on | no arm64 package of LLVM trunk has assertions; fewer LLVM crashes are detected |
+| LLVM `-stats` counters | how often each pass changed the code (`-print-changed`) | statistics are compiled out of release builds |
 | GCC counters | `-fdump-statistics`, as in the paper | works in the packaged build |
-| Source coverage from instrumented compilers, compared with unit tests and SPEC | function and line execution on packaged binaries via valgrind and debug symbols, YARPGen only | nobody ships instrumented compilers; SPEC is licensed |
+| Source coverage from instrumented compilers, compared with unit tests and SPEC | valgrind's callgrind on the packaged binaries, YARPGen only. LLVM: functions and lines by area. GCC: share of `cc1`'s machine instructions | nobody ships instrumented compilers; Debian ships no debug symbols for `cc1`; SPEC is licensed |
 | Today's trunk | GCC snapshot up to two weeks old, LLVM about a day old | packaging cadence; confirming on live trunk was declined |
-| tis-interpreter during reduction | sanitizers and strict warnings (section 7) | not packaged |
+| tis-interpreter during reduction | sanitizers, MSan and strict warnings (section 7) | not packaged |
 | Known-bug trigger counts (§4.2) | not reproduced | needs the paper's historical compilers |
 
-## 7. Components (*planned*)
+## 7. Components
 
 ```
-src/        generator, C++20, no third-party dependencies
-tests/      rewrite-rule exhaustive check, evaluator and lowering tests
-harness/    Python (standard library and distro packages only):
-            campaign runner, classifier, reducer, metrics, report
-docker/     Dockerfile and wrapper scripts
-configs/    compiler and option matrices
-reports/    generated reports, markdown plus JSON
-.claude/skills/   procedures: run a campaign, triage, reduce, evaluate
-out/        campaign output, git-ignored
+src/ir.h                 integer semantics at any bit width, UB detection, rewrite rules
+src/yarpgen.cpp          generator: environment, statements, expressions, policies, emission
+tests/test_rewrites.cpp  exhaustive check of the rules at 3 to 7 bits
+harness/campaign.py      generate, compile, run, compare, classify the outcome
+harness/reduce.py        C-Vise reduction with UB guards
+harness/classify.py      bucket a failure by crash message or by the pass that hides it
+harness/counters.py      optimization counters with and without policies
+harness/coverage.py      coverage approximation with callgrind
+harness/report.py        metrics report from results
+harness/faulty_cc.py     deliberately broken compiler, for seeded faults
+configs/                 default.json (C), cxx.json (C++), seeded.json (seeded faults)
+docker/                  image recipe and run.sh
+Makefile                 entry points: image, build, test, campaign, summary, counters, seeded
+.claude/skills/yarpgen/  procedures for all of the above
+reports/                 results
+out/                     experiment output, git-ignored
 ```
+
+The harness is Python with the standard library only.
 
 **Generator contract.**
 
 - Deterministic for a given seed and version. It uses its own random number
   generator and distributions, because the standard library's distributions
-  differ between implementations.
+  differ between implementations, and it avoids floating-point library calls
+  in choices.
 - Never emits plain `char`.
-- Besides the three test files it writes the **predicted checksum** and a JSON
-  record of shuffled parameters and operator, type and rewrite counts. The
-  prediction stays out of the test itself so that reduction still works.
+- `Gen::finish` is the one place where a node gets its type, its value and
+  its UB fix. Whatever builds a node must call it bottom-up, children first.
+- Besides the three test files it writes the **predicted checksum**
+  (`expected.txt`) and `meta.json` with the shuffled parameters and counts.
+  The prediction stays out of the test itself so that reduction still works.
 - The checksum hash uses unsigned arithmetic only.
 - A not-taken branch is generated on a scratch copy of the state, which is
   then discarded. Its code is plausible if reduction later makes it live.
+- An expression has at most 300 nodes per statement, and a subexpression
+  saved for reuse at most 48. Reused subexpressions can contain each other;
+  without the cap one test reached 238 MB of source.
 - Adding an operator or type means adding its evaluation, its UB predicate,
   its rewrite, and its exhaustive test together.
 
@@ -257,86 +309,91 @@ run, compare. Outcomes:
 
 | Outcome | Meaning |
 |---|---|
-| ok | all checksums equal the prediction |
-| ICE | compiler crashed or printed an internal-error signature |
-| wrong code | an optimized build disagrees with the reference |
-| **generator bug** | prediction differs from both `-O0` builds, or a sanitizer fires |
-| resource | timeout or out of memory; never reported as a compiler bug |
+| `ok` | every build prints the predicted checksum |
+| `ice` | a compiler crashed or printed an internal-error signature |
+| `wrong_code` | a build disagrees with the prediction while the references agree with it |
+| **`generator_bug`** | the code was rejected, both sanitizers fired, or every `-O0` build disagrees with the prediction |
+| `sanitizer_disagreement` | one sanitizer fired and the other did not: generator bug or sanitizer bug |
+| `resource` | timeout or out of memory; never reported as a compiler bug |
 
-A generator bug is the highest-priority defect in this repo: it means false
-positives. Failures are re-run before being believed. Crashes are bucketed by
-normalized error message; wrong-code bugs by the pass whose removal hides them
-(`-opt-bisect-limit` for LLVM). The tuned configuration uses `-mcpu=native`,
-resolved once in the container and recorded as explicit flags.
+- A generator bug is the highest-priority defect in this repo: it means false
+  positives.
+- A failure is re-run once before it is believed.
+- A compiler process is limited to 3 GB of address space.
+- Results accumulate in the output directory; a later run continues after the
+  highest recorded seed.
+- **Never rebuild `build/` while a campaign runs.** The harness starts
+  `build/yarpgen` for every test, so a rebuild silently switches generator
+  versions mid-experiment. Build the version under test elsewhere and select
+  it with `YARPGEN_BIN`.
 
 **Reduction contract.** C-Vise makes syntactic edits and readily introduces
-UB. The interestingness test must reject a candidate unless all of these hold,
-and only then check that the bug still reproduces:
+UB. The interestingness test written by `harness/reduce.py` rejects a
+candidate unless all of these hold, and only then checks the bug:
 
-- it compiles with both compilers under strict warnings-as-errors (implicit or
+- both files still include `init.h` and compile as one unit, so declarations
+  agree across files (a mismatch is UB that no sanitizer sees);
+- both compilers accept it with UB-related warnings as errors (implicit or
   missing declarations, uninitialized use, missing return, incompatible
-  conversions, out-of-range constant shifts and indexes);
-- it runs clean under UBSan and ASan built by GCC and by Clang, and under MSan
-  built by Clang (uninitialized reads);
-- GCC `-O0` and Clang `-O0` print the same checksum;
-- declarations agree across the files (checked by compiling them as one unit),
-  since a mismatch is UB that no sanitizer sees;
+  conversions, out-of-range constant shifts, format mismatches);
+- it runs clean under UBSan and ASan built by GCC and by Clang, and under
+  MSan built by Clang (valgrind if MSan does not work);
+- GCC `-O0`, Clang `-O0` and the sanitizer builds print the same checksum;
 - every step finishes within its timeout.
 
-## 8. Success metrics and the report
+Never weaken a guard to make a reduction succeed.
 
-- **UB-freedom.** Over N tests: sanitizer reports and prediction mismatches
+## 8. Success metrics and where the results are
+
+- **UB-freedom.** Over N tests, sanitizer reports and prediction mismatches
   must both be zero. Report N and the 95% upper bound 3/N.
-- **Diversity, generator side.** Operator, type and statement histograms,
-  their spread across tests, rewrite rates, reuse rates.
+- **Diversity, generator side.** Operator mix, its entropy within a test and
+  its spread across tests, rewrite rates, reuse rates.
 - **Diversity, compiler side (paper §4.3).** Optimization counters with and
   without policies over 30 repetitions. A 95% test puts each counter in
   better, worse or comparable; report the geometric mean of ratios. The paper
   got 1.2 for LLVM and 1.4 for GCC.
-- **Coverage approximation** per compiler area: scalar and peephole passes,
-  instruction selection, AArch64 backend.
+- **Coverage approximation** of the packaged compilers.
 - **Campaign.** Tests run, failures per configuration, buckets, CPU-time split
   between generation and compilation (paper Table 7: generation under 5%).
 
-## 9. First time-box: 1 hour total, then the owner decides
+`reports/results.md` is the written summary. `reports/metrics.md` is generated
+by `harness/report.py` from the result files; regenerate it, do not edit it.
 
-The first run of work is limited to **1 hour of wall-clock time in total**.
-The clock starts at the owner's go-ahead and covers everything: image,
-implementation, experiments, report. At the one-hour mark, stop, commit, and
-report what exists and what was measured. **Whether to extend is the owner's
-decision.** Never extend on your own.
+## 9. Status and what comes next
 
-One hour does not fit the whole project. Work goes in this order, and whatever
-is unfinished at the mark is reported as unfinished:
+Done and exercised (2026-12-23, two hours of work):
 
-1. **Container image** with the packaged GCC 17 and Clang 24. It builds in the
-   background from the first minute.
-2. **Generator core, C output.** Integer scalars as input, output and mixed
-   globals and as locals; the full integer operator set, casts and the ternary
-   operator; `if`/`else`; the rewrite rules with their exhaustive test; the
-   driver, the checksum and the predicted checksum. Target: by 0:30.
-3. **Generation policies** with `--no-policies`: contexts, special constants,
-   the constant buffer, the common-subexpression buffer, parameter shuffling.
-   Target: by 0:40.
-4. **Minimal harness.** Generate, compile with both compilers at `-O0`, `-O2`
-   and `-O3`, run, compare with the prediction; sanitizer builds to measure
-   UB-freedom; at most 8 jobs. Target: by 0:48.
-5. **Short measurements.** UB-freedom numbers and a bug-hunting run of about
-   8 minutes on 8 threads. If time remains, GCC optimization counters with and
-   without policies on a small sample. Stop at 0:56.
-6. **Short report and commit** by 1:00.
+- the container, the generator for C and C++, the exhaustive rule test;
+- campaigns on both trunk compilers with zero generator bugs;
+- the counter experiment for both compilers;
+- reduction and classification, proven on seeded faults;
+- the coverage approximation.
 
-Not expected to fit. If the owner extends, these come next, in this order:
+Known gaps, most useful first:
 
-1. reduction scripts with their sanitizer guards, the classifier, and a proof
-   of the pipeline on seeded faults (a wrapper compiler that deliberately
-   miscompiles or "crashes" on a chosen pattern);
-2. the full counter experiment: 30 repetitions, both compilers;
-3. arrays, structs, bit-fields and pointers;
-4. a longer bug-hunting campaign;
-5. C++ output, including container lowering;
-6. the valgrind coverage approximation;
-7. the skill and the README.
+1. No assertions in LLVM. The IR and machine verifiers are on in the default
+   matrices, but LLVM crash detection is still much weaker than in the paper.
+2. Reduction and classification have only been exercised on seeded faults,
+   because no real compiler bug has been found yet.
+3. The counter experiment compares equal time slices, as the paper does, but
+   tests differ in size between the two modes. A comparison at matched size
+   has not been done.
+4. The GCC wrong-code classifier turns optimization flags off one at a time.
+   It is slow and blind to bugs outside optional passes.
+5. Configurations for SVE are not tested: this CPU cannot run them and
+   `qemu-user` is not in the image.
+6. The Debian base is not pinned to a dated snapshot.
+7. Generator breadth: constant array indexes only, no nested aggregates, no
+   loops, floating point or vectors.
 
-The harness must make extension cheap: a later run continues with fresh seeds
-and adds to the same results, with no repeated work.
+Waiting for the owner's decision:
+
+- **GCC coverage by area.** Root cause: Debian packages no debug symbols for
+  `cc1`. Proposal: measure on the packaged `gcc-snapshot` with
+  `gcc-snapshot-dbgsym` instead (an older trunk snapshot, several GB), after
+  checking that it does carry `cc1` symbols.
+- **LLVM with assertions.** Root cause: no such arm64 package exists.
+  Proposal, declined once: one assertions-enabled build of LLVM from source.
+- **Longer campaigns.** One hour of testing found no compiler bug; the paper's
+  finds came over two years.
