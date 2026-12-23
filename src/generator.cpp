@@ -16,6 +16,7 @@ constexpr std::array<Type, 11> kTypes{{
 }};
 
 enum class Context { Generic, Additive, Bitwise, Logical, Multiplicative, Shift, AddMul };
+enum class ConstantMode { Normal, All, Half };
 
 const char *context_name(Context context) {
     switch (context) {
@@ -43,9 +44,33 @@ class Generator {
         for (auto &weight : type_weights_) {
             weight = config_.generation_policies ? random_index(24) + 1 : 1;
         }
-        if (config_.language == Language::C) {
-            type_weights_.at(0) = 0;
+        for (auto &weight : constant_weights_) {
+            weight = config_.generation_policies ? random_index(24) + 1 : 1;
         }
+        for (auto &weight : array_representation_weights_) {
+            weight = config_.generation_policies ? random_index(24) + 1 : 1;
+        }
+        for (auto &weight : destination_weights_) {
+            weight = config_.generation_policies ? random_index(24) + 1 : 1;
+        }
+        if (config_.generation_policies) {
+            leaf_variable_percent_ = random_index(61) + 20;
+            early_leaf_percent_ = random_index(31) + 15;
+            unary_weight_ = random_index(18) + 8;
+            binary_weight_ = random_index(31) + 35;
+            cast_weight_ = random_index(16) + 5;
+            conditional_weight_ = random_index(13) + 3;
+            cse_reuse_percent_ = random_index(14) + 2;
+            cse_store_percent_ = random_index(36) + 10;
+            context_switch_percent_ = random_index(28) + 8;
+            declaration_percent_ = random_index(36) + 25;
+            conditional_statement_percent_ = random_index(21) + 10;
+            bitfield_percent_ = random_index(41) + 10;
+            at_access_percent_ = random_index(101);
+        } else {
+            bitfield_percent_ = 30;
+        }
+        record_parameters();
     }
 
     Program run() {
@@ -88,6 +113,39 @@ class Generator {
 
     bool chance(unsigned percent) { return random_index(100) < percent; }
 
+    template <std::size_t Size>
+    unsigned weighted_index(const std::array<std::uint64_t, Size> &weights) {
+        std::uint64_t total = 0;
+        for (const auto weight : weights) {
+            total += weight;
+        }
+        std::uniform_int_distribution<std::uint64_t> distribution(1, total);
+        std::uint64_t selected = distribution(random_);
+        for (std::size_t index = 0; index < Size; ++index) {
+            if (selected <= weights.at(index)) {
+                return static_cast<unsigned>(index);
+            }
+            selected -= weights.at(index);
+        }
+        throw std::logic_error("weighted selection failed");
+    }
+
+    void record_parameters() {
+        stats_["policy.parameter.leaf-variable-percent"] = leaf_variable_percent_;
+        stats_["policy.parameter.early-leaf-percent"] = early_leaf_percent_;
+        stats_["policy.parameter.unary-weight"] = unary_weight_;
+        stats_["policy.parameter.binary-weight"] = binary_weight_;
+        stats_["policy.parameter.cast-weight"] = cast_weight_;
+        stats_["policy.parameter.conditional-weight"] = conditional_weight_;
+        stats_["policy.parameter.cse-reuse-percent"] = cse_reuse_percent_;
+        stats_["policy.parameter.cse-store-percent"] = cse_store_percent_;
+        stats_["policy.parameter.context-switch-percent"] = context_switch_percent_;
+        stats_["policy.parameter.declaration-percent"] = declaration_percent_;
+        stats_["policy.parameter.conditional-statement-percent"] = conditional_statement_percent_;
+        stats_["policy.parameter.bitfield-percent"] = bitfield_percent_;
+        stats_["policy.parameter.at-access-percent"] = at_access_percent_;
+    }
+
     Type random_type() {
         std::uint64_t total = 0;
         for (const auto weight : type_weights_) {
@@ -110,7 +168,7 @@ class Generator {
         }
 
         Value value = make_value(type, 0);
-        const unsigned kind = random_index(6);
+        const unsigned kind = weighted_index(constant_weights_);
         if (kind == 0) {
             value = make_value(type, std::uniform_int_distribution<int>(-16, 16)(random_));
         } else if (kind == 1) {
@@ -165,6 +223,19 @@ class Generator {
     }
 
     Context random_context() { return static_cast<Context>(random_index(7)); }
+
+    ConstantMode random_constant_mode() {
+        const unsigned selected = random_index(100);
+        if (selected < 10) {
+            ++stats_["policy.constants.all"];
+            return ConstantMode::All;
+        }
+        if (selected < 30) {
+            ++stats_["policy.constants.half"];
+            return ConstantMode::Half;
+        }
+        return ConstantMode::Normal;
+    }
 
     UnaryOp random_unary(Context context) {
         switch (context) {
@@ -227,57 +298,65 @@ class Generator {
         return choices->at(random_index(static_cast<unsigned>(choices->size())));
     }
 
-    std::unique_ptr<Expression> leaf() {
+    std::unique_ptr<Expression> leaf(ConstantMode constant_mode) {
         auto readable = environment_.readable();
-        if (!readable.empty() && chance(55)) {
+        const bool force_constant = constant_mode == ConstantMode::All ||
+                                    (constant_mode == ConstantMode::Half && chance(50));
+        if (!force_constant && !readable.empty() && chance(leaf_variable_percent_)) {
             return make_variable(*readable.at(random_index(static_cast<unsigned>(readable.size()))));
         }
         const Type type = random_type();
         return make_constant(type, random_value(type).data);
     }
 
-    std::unique_ptr<Expression> raw_expression(unsigned depth, Context context) {
-        if (config_.generation_policies && !common_subexpressions_.empty() && chance(7)) {
+    std::unique_ptr<Expression> raw_expression(unsigned depth, Context context,
+                                               ConstantMode constant_mode) {
+        if (constant_mode != ConstantMode::All && config_.generation_policies &&
+            !common_subexpressions_.empty() && chance(cse_reuse_percent_)) {
             const auto &selected = common_subexpressions_.at(
                 random_index(static_cast<unsigned>(common_subexpressions_.size())));
             ++stats_["policy.common-subexpression-reuse"];
             return clone_expression(*selected);
         }
-        if (depth == 0 || chance(28)) {
-            return leaf();
+        if (depth == 0 || chance(early_leaf_percent_)) {
+            return leaf(constant_mode);
         }
-        if (config_.generation_policies && chance(18)) {
+        if (config_.generation_policies && chance(context_switch_percent_)) {
             context = random_context();
             ++stats_[std::string("policy.context.") + context_name(context)];
         }
 
-        const unsigned kind = random_index(100);
-        if (kind < 18) {
-            return make_unary(random_unary(context), raw_expression(depth - 1, context));
+        const std::array<std::uint64_t, 4> weights{
+            unary_weight_, binary_weight_, cast_weight_, conditional_weight_};
+        switch (weighted_index(weights)) {
+        case 0:
+            return make_unary(random_unary(context),
+                              raw_expression(depth - 1, context, constant_mode));
+        case 1:
+            return make_binary(random_binary(context),
+                               raw_expression(depth - 1, context, constant_mode),
+                               raw_expression(depth - 1, context, constant_mode));
+        case 2:
+            return make_cast(random_type(), raw_expression(depth - 1, context, constant_mode));
+        default:
+            return make_conditional(raw_expression(depth - 1, context, constant_mode),
+                                    raw_expression(depth - 1, context, constant_mode),
+                                    raw_expression(depth - 1, context, constant_mode));
         }
-        if (kind < 72) {
-            return make_binary(random_binary(context), raw_expression(depth - 1, context),
-                               raw_expression(depth - 1, context));
-        }
-        if (kind < 85) {
-            return make_cast(random_type(), raw_expression(depth - 1, context));
-        }
-        if (kind < 92) {
-            return make_conditional(raw_expression(depth - 1, context),
-                                    raw_expression(depth - 1, context),
-                                    raw_expression(depth - 1, context));
-        }
-        return leaf();
     }
 
     std::unique_ptr<Expression> expression(unsigned depth, std::optional<Type> desired = std::nullopt) {
-        auto result = raw_expression(depth, config_.generation_policies ? random_context() : Context::Generic);
+        auto result = raw_expression(
+            depth,
+            config_.generation_policies ? random_context() : Context::Generic,
+            config_.generation_policies ? random_constant_mode() : ConstantMode::Normal);
         analyze_expression(result, environment_);
         if (desired.has_value()) {
             result = make_cast(*desired, std::move(result));
             analyze_expression(result, environment_);
         }
-        if (config_.generation_policies && result->kind == ExprKind::Binary && chance(25)) {
+        if (config_.generation_policies && result->kind == ExprKind::Binary &&
+            chance(cse_store_percent_)) {
             if (common_subexpressions_.size() >= 32) {
                 common_subexpressions_.erase(common_subexpressions_.begin());
             }
@@ -297,6 +376,18 @@ class Generator {
 
     Statement assignment() {
         auto writable = environment_.writable();
+        const std::array<SymbolCategory, 3> categories{
+            SymbolCategory::Output, SymbolCategory::Mixed, SymbolCategory::Local};
+        const SymbolCategory desired = categories.at(weighted_index(destination_weights_));
+        std::vector<const Symbol *> preferred;
+        for (const auto *symbol : writable) {
+            if (symbol->category == desired) {
+                preferred.push_back(symbol);
+            }
+        }
+        if (!preferred.empty()) {
+            writable = std::move(preferred);
+        }
         const Symbol *target = writable.at(random_index(static_cast<unsigned>(writable.size())));
         Statement statement{StatementKind::Assignment, target->type, target->name, nullptr, {}, {}};
         statement.expression = expression(config_.expression_depth, target->type);
@@ -333,9 +424,9 @@ class Generator {
     std::vector<Statement> generate_block(unsigned count, unsigned nesting) {
         std::vector<Statement> statements;
         for (unsigned index = 0; index < count; ++index) {
-            if (nesting < config_.max_nesting && chance(20)) {
+            if (nesting < config_.max_nesting && chance(conditional_statement_percent_)) {
                 statements.push_back(conditional(nesting));
-            } else if (chance(45)) {
+            } else if (chance(declaration_percent_)) {
                 statements.push_back(declaration());
             } else {
                 statements.push_back(assignment());
@@ -355,10 +446,11 @@ class Generator {
         GlobalObject object{GlobalKind::Array, "g" + std::to_string(index), category, random_type()};
         object.length = random_index(7) + 2;
         if (config_.language == Language::Cpp) {
-            object.array_representation = static_cast<ArrayRepresentation>(random_index(4));
+            object.array_representation =
+                static_cast<ArrayRepresentation>(weighted_index(array_representation_weights_));
             object.use_at = (object.array_representation == ArrayRepresentation::StdArray ||
                              object.array_representation == ArrayRepresentation::StdVector) &&
-                            chance(50);
+                            chance(at_access_percent_);
         }
         for (unsigned element = 0; element < object.length; ++element) {
             Symbol symbol{array_access(object, element), object.type, random_value(object.type),
@@ -378,7 +470,7 @@ class Generator {
         for (unsigned field = 0; field < fields; ++field) {
             Type type = random_type();
             unsigned bitfield_width = 0;
-            if (category == SymbolCategory::Input && chance(30)) {
+            if (category == SymbolCategory::Input && chance(bitfield_percent_)) {
                 if (config_.language == Language::C) {
                     type = chance(50) ? Type::SInt : Type::UInt;
                 } else if (type == Type::Bool) {
@@ -525,11 +617,27 @@ class Generator {
     Environment environment_;
     std::vector<GlobalObject> objects_;
     std::array<std::uint64_t, 11> type_weights_{};
+    std::array<std::uint64_t, 6> constant_weights_{};
+    std::array<std::uint64_t, 4> array_representation_weights_{};
+    std::array<std::uint64_t, 3> destination_weights_{};
     std::vector<WideInt> constants_;
     std::vector<std::unique_ptr<Expression>> common_subexpressions_;
     std::map<std::string, std::uint64_t> stats_;
     unsigned next_local_ = 0;
     unsigned scope_ = 0;
+    unsigned leaf_variable_percent_ = 55;
+    unsigned early_leaf_percent_ = 28;
+    unsigned unary_weight_ = 18;
+    unsigned binary_weight_ = 54;
+    unsigned cast_weight_ = 13;
+    unsigned conditional_weight_ = 7;
+    unsigned cse_reuse_percent_ = 0;
+    unsigned cse_store_percent_ = 0;
+    unsigned context_switch_percent_ = 0;
+    unsigned declaration_percent_ = 45;
+    unsigned conditional_statement_percent_ = 20;
+    unsigned bitfield_percent_ = 30;
+    unsigned at_access_percent_ = 50;
 };
 
 } // namespace

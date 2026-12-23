@@ -55,8 +55,10 @@ The generator currently supports integer scalars, conditionals, arrays,
 structs, input bitfields, and read-only valid pointers. C++ arrays can be
 emitted as C arrays, `std::array`, `std::vector`, or `std::valarray`; accesses
 use statically validated elements. Generation policies provide operator
-contexts, special/reused constants, common-subexpression reuse, and per-test
-type-distribution shuffling.
+contexts, all-/half-constant subtrees, special/reused constants,
+common-subexpression reuse, and per-test shuffling of type, expression,
+statement, constant, assignment-destination, and array-representation
+distributions. Manifest statistics record the shuffled parameters.
 
 Each output directory contains a test-function translation unit, an initialized
 checksum driver, `test.h`, and `manifest.json`. The manifest records the seed,

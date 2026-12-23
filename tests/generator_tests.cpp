@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <set>
 #include <string>
 
 using namespace yarpgen;
@@ -34,6 +35,10 @@ void test_determinism() {
 }
 
 void test_seed_corpus() {
+    bool saw_all_constants = false;
+    bool saw_half_constants = false;
+    bool saw_cse_reuse = false;
+    std::set<std::uint64_t> shuffled_leaf_percentages;
     for (std::uint64_t seed = 0; seed != 64; ++seed) {
         for (bool policies : {false, true}) {
             GeneratorConfig config;
@@ -51,6 +56,14 @@ void test_seed_corpus() {
             check(program.stats.at("expressions.total") > 0, "generated expressions are counted");
             check(program.stats.at("policies.enabled") == (policies ? 1U : 0U),
                   "policy mode is recorded");
+            saw_all_constants = saw_all_constants || program.stats.count("policy.constants.all") != 0;
+            saw_half_constants = saw_half_constants || program.stats.count("policy.constants.half") != 0;
+            saw_cse_reuse = saw_cse_reuse ||
+                            (program.stats.count("policy.common-subexpression-reuse") != 0 &&
+                             program.stats.at("policy.common-subexpression-reuse") > 0);
+            if (policies) {
+                shuffled_leaf_percentages.insert(program.stats.at("policy.parameter.leaf-variable-percent"));
+            }
             for (const auto &symbol : program.final_globals) {
                 check(symbol.value.data >= min_value(symbol.type) &&
                           symbol.value.data <= max_value(symbol.type),
@@ -77,6 +90,10 @@ void test_seed_corpus() {
             check(!emit_manifest(program).empty(), "manifest is nonempty");
         }
     }
+    check(saw_all_constants, "all-constant policy subtrees are generated");
+    check(saw_half_constants, "half-constant policy subtrees are generated");
+    check(saw_cse_reuse, "common subexpressions are reused");
+    check(shuffled_leaf_percentages.size() > 4, "policy parameters vary across tests");
 }
 } // namespace
 
