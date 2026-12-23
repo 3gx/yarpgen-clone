@@ -169,6 +169,15 @@ at several optimization levels, checks deterministic output and checksums, and
 runs generated programs with ASan/UBSan and Valgrind. The script also accepts
 `--seeds N` and `--valgrind` for extended manual sweeps.
 
+## Results and reports
+
+- `reports/trial-campaign.md`: 1,280 generated programs and a validated GCC
+  bit-field conversion finding.
+- `reports/policy-evaluation.md`: matched policies-on/off validity, diversity,
+  and optimization-record analysis.
+- `reproducers/gcc-bitfield-conditional/`: standalone reproducer and dynamic
+  safety verification.
+
 ## Current limits
 
 - Core programs are loop-free and integer-focused; floating point, vectors, and
