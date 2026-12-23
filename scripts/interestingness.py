@@ -79,6 +79,28 @@ def sanitizer_check(candidate, spec, directory):
     return error
 
 
+def valgrind_check(candidate, spec, directory):
+    config = {
+        "compiler": "clang++" if spec["language"] == "cpp" else "clang",
+        "flags": ["-O1", "-g", "-Wall", "-Wextra"],
+    }
+    _, error = compile_link(config, candidate, spec, directory, "valgrind")
+    if error:
+        return error
+    executable = directory / "valgrind-test"
+    status, stdout, stderr = invoke([
+        "valgrind",
+        "--error-exitcode=99",
+        "--leak-check=full",
+        "--errors-for-leak-kinds=definite",
+        "--track-origins=yes",
+        executable,
+    ], timeout=60)
+    if status != 0:
+        return f"Valgrind rejected candidate ({status}): {stdout}{stderr}"
+    return ""
+
+
 def ice_interesting(candidate, spec, directory):
     target = spec["target"]
     candidate_object = directory / "ice-candidate.o"
@@ -140,6 +162,11 @@ def main():
             interesting, message = ice_interesting(candidate, spec, directory)
         else:
             interesting, message = wrong_code_interesting(candidate, spec, directory)
+        if interesting and args.verify:
+            error = valgrind_check(candidate, spec, directory)
+            if error:
+                interesting = False
+                message = error
     print(message)
     return 0 if interesting else 1
 
