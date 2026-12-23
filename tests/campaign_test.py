@@ -35,6 +35,9 @@ def main():
     if summary["total_cases"] != 4 or summary["status_counts"] != {"success": 4}:
         print(f"unexpected campaign summary: {summary}\n{result.stdout}", file=sys.stderr)
         return 1
+    if summary["unique_candidate_failures"] != 0 or summary["candidate_clusters"] != {}:
+        print(f"unexpected candidate clusters: {summary}", file=sys.stderr)
+        return 1
     shutil.rmtree(root)
     print("parallel campaign smoke test passed")
     return 0

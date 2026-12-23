@@ -192,6 +192,22 @@ def write_reduction_artifacts(case_dir, language, kind, target, reference=None, 
     return spec_path
 
 
+def failure_fingerprint(result):
+    status = result.get("status")
+    if status == "ice_candidate":
+        signature = result.get("error", "")
+        match = ICE_PATTERN.search(signature)
+        normalized = match.group(0).lower() if match else "signal"
+        return f"ice|{normalized}"
+    if status == "wrong_code_candidate":
+        expected = result.get("expected_checksum")
+        mismatching = sorted(
+            name for name, checksum in result.get("checksums", {}).items() if checksum != expected
+        )
+        return "wrong-code|" + ",".join(mismatching)
+    return None
+
+
 def process_case(args, seed, language, case_dir):
     started = time.monotonic()
     case_dir.mkdir(parents=True)
@@ -343,6 +359,7 @@ def main():
 
     statuses = Counter()
     aggregate_stats = defaultdict(int)
+    candidate_clusters = defaultdict(list)
     started = time.monotonic()
     with (args.output / "results.jsonl").open("w") as result_file:
         with ThreadPoolExecutor(max_workers=args.workers) as executor:
@@ -363,6 +380,14 @@ def main():
                         "case_dir": str(case_root / f"seed-{seed}-{language}"),
                     }
                 statuses[result["status"]] += 1
+                fingerprint = failure_fingerprint(result)
+                if fingerprint is not None:
+                    candidate_clusters[fingerprint].append({
+                        "seed": seed,
+                        "language": language,
+                        "case_dir": result["case_dir"],
+                    })
+                    result["failure_fingerprint"] = fingerprint
                 for key, value in result.pop("stats", {}).items():
                     aggregate_stats[key] += value
                 if result["status"] == "success" and not args.keep_all:
@@ -383,6 +408,8 @@ def main():
         "languages": languages,
         "start_seed": args.start_seed,
         "generation_policies": not args.no_policies,
+        "unique_candidate_failures": len(candidate_clusters),
+        "candidate_clusters": dict(sorted(candidate_clusters.items())),
     }
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary["status_counts"], sort_keys=True))
